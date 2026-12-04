@@ -763,3 +763,9 @@ The owner asked for these decisions to be made for them. Each one is below, with
 - **Reply handling is subject-token only:** replies are matched by the `[ref:...]` token in the subject (the mail port exposes no In-Reply-To/References), so a customer who rewrites the subject starts a new enquiry.
 - **A gate-blocked reply ends the run with `EvidenceMissing`,** so the task stays open for the owner, rather than completing with a `message.blocked` packet.
 - **Web shell (`web/`)** isn't started.
+
+## 2026-12-04 Review and merge of #18 (virtual appliance)
+- Fresh-eyes review found one defect: the exported QCOW2 image (guest secrets, databases) was written 0644 during `qemu-img convert` and stayed 0644 if `qemu-img check` failed. Fixed with umask 077 around the convert; tests/test_virtual_appliance_export_private.py proves it.
+- Merged to main as a8f9ccb. Checks: ruff, mypy, 1294 passed / 1 skipped, biz doctor clean for demo and hive.
+- Follow-ups (not blocking a private test VM): bind the console forward to 127.0.0.1 by default (it is on all interfaces; the api/model forwards cannot reach guest loopback services); regenerate the root SSH key, BIZ_SECRET_KEY and DB password on first boot of an exported image instead of shipping the builder's; send the DB password to psql on stdin; leave `.envrc` out of the bundle and keep host paths out of its manifest.
+- The claude/busy-pasteur-uon2e2 sprint branch (cloud-Ollama port check, #12 console work) is superseded by main's 71b6a04 and the #17 release and is not being merged.

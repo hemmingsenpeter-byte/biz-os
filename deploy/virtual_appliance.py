@@ -350,15 +350,29 @@ def export(directory: Path, destination: Path) -> dict[str, Any]:
     temporary = destination.with_suffix(destination.suffix + ".partial")
     if temporary.exists():
         raise RuntimeError("partial export exists; inspect it before retrying")
-    subprocess.run(
-        [tool(state, "qemu-img"), "convert", "-c", "-O", "qcow2", state["disk"], str(temporary)],
-        env=tool_environment(state),
-        check=True,
-    )
+    # The image holds guest secrets and databases: it must be private from its first
+    # byte, including a partial left behind by a failed check.
+    previous_umask = os.umask(0o077)
+    try:
+        subprocess.run(
+            [
+                tool(state, "qemu-img"),
+                "convert",
+                "-c",
+                "-O",
+                "qcow2",
+                state["disk"],
+                str(temporary),
+            ],
+            env=tool_environment(state),
+            check=True,
+        )
+    finally:
+        os.umask(previous_umask)
+    temporary.chmod(0o600)
     subprocess.run(
         [tool(state, "qemu-img"), "check", str(temporary)], env=tool_environment(state), check=True
     )
-    temporary.chmod(0o600)
     # Another process may create the destination during a long conversion. Publish
     # without replacing it; an exists-check followed by replace would lose its data.
     os.link(temporary, destination)

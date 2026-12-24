@@ -117,6 +117,11 @@ its existing explicit data-loss option for training history and workflow pins.
 This release changes receptionist triage and meeting-offer
 step data, so draining is required even when the global workflow version is the same.
 
+Migration `0026` adds columns for clearing health alerts and for the name given on a
+web form. It changes no existing row. Its downgrade drops those columns and what they hold.
+It ships with changed receptionist steps for triage, replies and missed calls, so
+drain unfinished receptionist work first, as above.
+
 ### Disposable populated-release upgrade drill
 
 Run `uv run python -m deploy.upgrade_drill --out /tmp/biz-upgrade-drill.json` from a

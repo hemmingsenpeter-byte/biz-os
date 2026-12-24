@@ -2,8 +2,13 @@
 
 The Next.js app under `web/` provides passkey enrolment and sign-in, an approval
 queue, exact action details, approve/edit/reject actions, task status and recorded
-completion evidence, a pause control and a scorecard. It uses the existing kernel
-API and session cookie.
+completion evidence, a health page, a pause control and a scorecard. It uses the
+existing kernel API and session cookie, refreshes itself every 30 seconds, and is
+laid out for a phone first.
+
+The owner signs in with a passkey. Staff can also ask for an email link on the
+sign-in page; it opens `/auth/magic`, works once and expires. Signing out ends the
+session on the server, so a copied cookie stops working too.
 
 ## Start the packaged demo
 
@@ -45,9 +50,14 @@ records dispatch suppression. The task stays open for review. This label describ
 an internal draft; it does not mean that a customer received a message or that a
 meeting was booked. Shared job activity retains its original event label.
 
-- Open **Approvals** to see pending requests. Each detail page displays the
-  exact inputs, revision, requesting role, reason and linked task.
-- **Approve version N** sends that revision to the existing approval API.
+- The number on each tab is what is waiting for you. **Approvals** lists only
+  undecided requests, titled in plain words and with who they are for.
+- A request shows what the customer wrote beside what would be sent. Where the
+  request holds only an id, the page shows what it stands for, read from the
+  records: the client and total of an invoice, or both accounts of a bank change.
+  **Technical details** has every stored value, exactly as the tool receives it.
+- After a decision, **Next request** opens the next one waiting.
+- **Approve** sends the revision on screen to the existing approval API.
   A changed revision returns a conflict: the page refreshes its details and asks
   you to review them before making a new decision. It never retries approval
   automatically.
@@ -57,6 +67,27 @@ meeting was booked. Shared job activity retains its original event label.
   evidence belonging to that task and applicable job-level evidence. Sibling-task
   activity and unrelated jobs are excluded.
 
+## Tasks
+
+- **Needs you** holds work a role handed over: it was not sure, a run failed, a
+  customer asked a question, or someone has to be called back. The reason is on
+  the first line. **In progress** and **Finished** hold the rest.
+- A task shows what came in, and under it what the role wrote. In shadow mode that
+  panel reads **What would have been sent**: it is where you judge drafts.
+- **Close task** takes one off the list once you have dealt with it. It needs a
+  line saying what happened, sends nothing, and records the task as closed by you.
+  It is never counted as finished by a role.
+
+## Health
+
+- The light in the header is green when the roles are running and nothing needs a
+  look. **Health** lists what went wrong in plain words, one line per problem.
+- A problem that recovers clears itself, such as mail collection working again.
+  **Clear** is for the ones only you can judge. Clearing changes nothing else.
+- It covers failed runs, collection that keeps failing, a role stopped by its
+  budget, missed schedules, mail that could not be stored, uncertain sends, and a
+  nightly backup that failed or did not run.
+
 ## Pause everything
 
 - **Pause everything** is in the header of every workspace page. It asks for one
@@ -64,7 +95,7 @@ meeting was booked. Shared job activity retains its original event label.
 - While paused, every page shows a red banner: who paused, when and why. No role
   starts new work, nothing is sent and nothing can be approved. Incoming work is
   still collected and runs after the resume.
-- **Approve version N** is disabled while paused, with the reason beside it.
+- **Approve** is disabled while paused, with the reason beside it.
   Editing and rejecting stay available. If the pause came from someone else while
   a request was open, the refused approval says so instead of reporting a changed
   revision.
@@ -74,14 +105,15 @@ meeting was booked. Shared job activity retains its original event label.
 
 ## Edit a proposal
 
-- **Edit proposal** on a pending request opens its text values for editing. Other
-  values are shown and sent back unchanged. The operation reference is never
+- **Edit** on a pending request opens its text values for editing. Other
+  values are shown and sent back unchanged. A change the tool would refuse is
+  refused when you save, with the reason. The operation reference is never
   editable; the server keeps the original, so an edit cannot cause a second send.
 - A reason in one line and the kind of change are required: **Wording or tone
   only** (`cosmetic`), **A fact was wrong** (`factual`) or **It broke one of our
   rules** (`policy`). These corrections are what the roles are trained on.
 - **Save as version N** stores the edit as a new pending revision. It approves
-  nothing: review the new revision, then use **Approve version N** as usual.
+  nothing: review the new revision, then use **Approve** as usual.
 - Request text can come from outside people. It is displayed and edited strictly
   as text.
 
@@ -97,7 +129,8 @@ stay incomplete. See the [training guide](TRAINING.md) for the full workflow.
 - The table lists each role and type of decision: proposals, approved as is,
   approved with wording-only edits, approved with errors (a factual, rule or
   untagged edit), rejected and waiting, then the approved-as-is and error-free
-  rates. Both rates count approved proposals only.
+  rates. The approved-as-is rate is a share of all proposals; the error-free rate
+  is a share of approved ones.
 - **Not measured yet** means there is nothing to measure from, such as no approved
   proposal, no completed task or no timed baseline. It is never shown as 0.
 - **Recent corrections** lists the latest 20 edits: the draft, the edit, the

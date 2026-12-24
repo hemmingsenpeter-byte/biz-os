@@ -1,5 +1,65 @@
 # Build log
 
+## 2026-12-25 Design and function review
+
+A review of `517481b` with realistic work rather than more unit tests: customer
+emails, a phone-only form, an edited reply, a booked meeting, a failed backup and a
+phone-sized screen. Findings and plan: [SPRINT_2026-12-25.md](SPRINT_2026-12-25.md).
+HIVE stays shadow-only and M7-M9 stay frozen. No packet schema, port interface or
+`policy.yaml` changed on the review branch, `claude/review-fixes-2026-12-25`.
+
+### Decisions made (check these)
+
+- **Handing work over is not finishing it.** Every procedure that raises an
+  escalation now stops as `escalated` and leaves its task open. A new invariant
+  checks every SOP for it. `handle_reply` was marking customer questions as done.
+- **Closing a task is its own state.** The owner closes with a reason; the task
+  becomes `cancelled` with `task.closed` evidence and never counts as completed.
+- **An alert is one open problem.** Repeats of a lasting problem update it, and it
+  clears when the problem recovers. Migration `0026` adds `cleared_at` and
+  `cleared_by`. Alerts are never deleted.
+- **Enquiries without an email address go to the owner** to call back, and so do
+  missed calls that get no text. An opted-out caller is still never texted.
+- **Graph is asked for plain text.** This is a request header inside the M365
+  adapter; the mail port interface is unchanged. HTML that arrives anyway is
+  converted, and a message that cannot be stored raises an alert.
+- **An approval shows what its ids stand for.** `Tool.details` reads names, amounts
+  and masked accounts from the records for display. It is never passed to the tool,
+  and a test refuses a gated tool that names its subject only by id without it.
+- **Edits are checked against the tool's schema on save**, not after approval.
+- **Signing out revokes the session**, using the single-use token table.
+- **The nightly job stops the writers itself.** `nightly.sh` restarts whatever was
+  running even when the backup fails, and reports through `biz backup-report`.
+- **The appliance console listens on 127.0.0.1** unless `--expose-web` is given. The
+  database password no longer appears on a command line, and the bundle leaves out
+  `.envrc` and the build machine's folder names.
+
+### Checks
+
+CHECKS_PLACEHOLDER
+
+### Waiting on the owner
+
+- **Edited replies, local times and withheld numbers.** All three change what is
+  sent, so they are prepared and tested on `claude/owner-decision-sends`, which sits
+  on top of the review branch. Until it merges, an edited reply fails instead of
+  sending, and meeting times go out in UTC.
+- **Being told when something waits.** Nothing leaves the console when a request
+  arrives or an alert is raised, so the owner has to look. An email or push is a new
+  kind of send, so it needs a decision.
+- **Three approvals for one booking** (the time, the calendar entry, the
+  confirmation). Combining them would change policy.
+
+### Follow-ups
+
+- A send that fails cleanly (M365 429 or 401, a Twilio connection error) is not
+  retried, and the console cannot retry it. Twilio 5xx is treated as failed, though
+  the message may have gone out.
+- Before the bookkeeper goes live: Xero invoices are created as drafts, but reminders
+  treat them as sent; a voided payment is not reversed; the due date uses the UTC date.
+- An exported appliance image still carries the builder's SSH key, `BIZ_SECRET_KEY`
+  and database password. Making new ones on first boot has to be proved in a real VM.
+
 ## 2026-11-25 Correction training and receptionist pilot sprint
 
 The next sprint builds on PR #15 without merging it. HIVE remains shadow-only;

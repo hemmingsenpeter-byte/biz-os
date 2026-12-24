@@ -32,6 +32,7 @@ import {
   PageHeading,
   StateBadge,
 } from "@/components/ui";
+import { MessagesPanel } from "@/components/messages";
 import { SourcePanel } from "@/components/source";
 import { useOverview, useUser } from "@/components/workspace";
 
@@ -189,6 +190,11 @@ export default function TaskPage({
             <div className="detail-grid">
               <div className="detail-main">
                 <SourcePanel taskId={task.data.id} />
+                <MessagesPanel
+                  taskId={task.data.id}
+                  state={task.data.state}
+                  runStatus={task.data.run_status}
+                />
                 <section className="panel">
                   <div className="panel-heading">
                     <div>

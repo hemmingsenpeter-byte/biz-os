@@ -18,6 +18,7 @@ __all__ = [
     "OptOut",
     "Outbox",
     "handle_packet",
+    "owner_routes",
     "pollers",
     "register",
     "run_gate",
@@ -42,6 +43,13 @@ def handle_packet(session: Any, packet_type: str, payload: dict[str, Any]) -> bo
     pid = payload.get("party_id")
     service.add_opt_out(session, sender, packet_type, uuid.UUID(pid) if pid else None)
     return True
+
+
+def owner_routes(rt: Any) -> Any:
+    """Hook: signed-in reads, mounted under /v1 (never the public /webhooks)."""
+    from biz_cap_comms.web import build_owner_router
+
+    return build_owner_router(rt)
 
 
 def pollers(rt: Any) -> list[Callable[[], int]]:

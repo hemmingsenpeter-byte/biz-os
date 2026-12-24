@@ -288,6 +288,15 @@
 .source-body details {
   margin-top: 14px;
 }
+.message-reasons {
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--bad);
+}
+.panel-heading time {
+  font-size: 13px;
+  white-space: nowrap;
+}
 .source-body summary,
 .alert-text summary,
 .event-ref summary {

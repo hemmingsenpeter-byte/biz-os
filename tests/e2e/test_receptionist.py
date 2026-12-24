@@ -71,6 +71,8 @@ class Live:
         api = create_app(rt.manifest)
         for _name, router in capability_routes(rt):
             api.include_router(router, prefix="/webhooks")
+        for _name, router in capability_routes(rt, "owner_routes"):
+            api.include_router(router, prefix="/v1")
         self.client = TestClient(api)
 
     def webhook(self, **body):  # type: ignore[no-untyped-def]
@@ -532,8 +534,28 @@ def test_shadow_inbox_classifies_and_drafts_without_dispatch(
             len(s.scalars(select(AuditEntry).where(AuditEntry.kind == SHADOW_EVIDENCE)).all()) == 1
         )
     assert live.packets("message.sent") == [] and live.packets("meeting.booked") == []
+    # The owner can read what would have gone out: judging drafts is what shadow mode is for.
+    messages = f"/v1/comms/tasks/{run.task_id}/messages"
+    assert live.client.get(messages).status_code == 401
+    _sign_in(live, monkeypatch)
+    (shown,) = live.client.get(messages).json()
+    assert (shown["to"], shown["body"], shown["status"]) == (draft.to, draft.body, "queued")
+    assert shown["sent_at"] is None and shown["reasons"] == []
+    assert live.client.get(f"/v1/comms/tasks/{uuid.uuid4()}/messages").json() == []
+    enquiry = live.packets("opportunity.qualified")[0].payload["enquiry_id"]
+    assert live.client.get(f"/v1/intake/enquiries/{enquiry}").json()["body"]
     for provider in providers:
         provider.assert_not_called()
+
+
+def _sign_in(live: Live, monkeypatch: pytest.MonkeyPatch) -> None:
+    from biz_kernel.auth import tokens
+    from biz_kernel.auth.users import create_user
+
+    monkeypatch.setenv("BIZ_SECRET_KEY", "synthetic-shadow-owner-session-key")
+    with db.session_scope() as s:
+        owner = create_user(s, "shadow-owner@example.invalid", "owner", "Owner")
+        live.client.cookies.set("biz_session", tokens.issue_session(owner.id))
 
 
 def test_opted_out_offer_is_never_sent(live: Live) -> None:

@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from biz_kernel.health import Poller
+
 from biz_cap_intake import config
 from biz_cap_intake.models import Cursor, Enquiry, OptOut, SentText
 from biz_cap_intake.tools import register
@@ -25,4 +27,4 @@ def pollers(rt: Any) -> list[Callable[[], int]]:
     from biz_cap_intake.web import poll_mail
 
     config.bind(rt.manifest)
-    return [lambda: poll_mail(rt)]
+    return [Poller("Collecting new email", lambda: poll_mail(rt))]

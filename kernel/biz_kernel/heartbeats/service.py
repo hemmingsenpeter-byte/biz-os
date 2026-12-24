@@ -137,6 +137,9 @@ def run_heartbeat(
             needed is not None and not budgets.can_afford(session, w.role, needed, now)
         ):
             _requeue(session, w)
+            # The heartbeat ran and chose to hold the role, so it is not a missed run. The
+            # owner hears about the budget itself (budget.stopped), once.
+            report_run(session, name, True, now)
             continue
         try:
             role_runner(w.role, list(w.reasons))

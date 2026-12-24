@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from biz_kernel.health import Poller
+
 from biz_cap_cash import config
 from biz_cap_cash.tools import forecast, register
 
@@ -17,4 +19,4 @@ def pollers(rt: Any) -> list[Callable[[], int]]:
 
     config.bind(rt.manifest)
     floor_setting()  # a bad floor fails at start, not on the first review
-    return [lambda: poll_review(rt)]
+    return [Poller("Starting the weekly cash review", lambda: poll_review(rt))]

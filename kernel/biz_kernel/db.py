@@ -40,6 +40,13 @@ def uuid7() -> uuid.UUID:
     return uuid.UUID(int=value)
 
 
+def uuid7_time(value: uuid.UUID) -> datetime | None:
+    """When a UUIDv7 was made (millisecond precision), or None for any other version."""
+    if value.version != 7:
+        return None
+    return datetime.fromtimestamp((value.int >> 80) / 1000, UTC)
+
+
 def utcnow() -> datetime:
     return datetime.now(UTC)
 

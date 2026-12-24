@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from biz_kernel.health import Poller
+
 from biz_cap_invoicing import config
 from biz_cap_invoicing.models import Invoice, ReceivedPayment, Stage
 from biz_cap_invoicing.tools import register, reminder_template
@@ -21,4 +23,7 @@ def pollers(rt: Any) -> list[Callable[[], int]]:
     reminder_template()  # a bad template fails at start, not on the first reminder
     config.tax_rate()  # so does a bad tax rate
     # Payments first, so an invoice paid since the last poll gets no reminder.
-    return [lambda: poll_payments(rt), lambda: poll_overdue(rt)]
+    return [
+        Poller("Checking for payments received", lambda: poll_payments(rt)),
+        Poller("Checking for overdue invoices", lambda: poll_overdue(rt)),
+    ]

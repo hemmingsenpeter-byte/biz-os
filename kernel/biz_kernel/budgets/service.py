@@ -167,6 +167,17 @@ class BudgetBook:
             alerter,
         )
 
+        if spent >= limit:  # a second, separate alert: warned at 80% is not the same as stopped
+            raise_alert(
+                session,
+                "budget.stopped",
+                f"{role}:{now.astimezone(UTC):%Y-%m}",
+                f"{role} has stopped for this month: it used all of its {limit} USD budget. "
+                "Its work is kept and runs when the limit is raised or the month ends",
+                now,
+                alerter,
+            )
+
     def raise_limit(self, role: str, new: Decimal | float | int | str) -> None:
         """Owner raises the limit; a stopped role resumes if spend is now under it."""
         self.limits[role] = Decimal(str(new))

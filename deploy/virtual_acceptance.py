@@ -207,8 +207,8 @@ def database_checks(engine: Engine) -> dict[str, Any]:
             text("SELECT extversion FROM pg_extension WHERE extname='vector'")
         )
         revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
-    if version // 10000 != 16 or not extension or revision != "0025":
-        raise RuntimeError("the guest needs PostgreSQL 16, pgvector and schema 0025")
+    if version // 10000 != 16 or not extension or revision != "0026":
+        raise RuntimeError("the guest needs PostgreSQL 16, pgvector and schema 0026")
     return {"server_version_num": version, "pgvector": extension, "schema": revision}
 
 

@@ -141,7 +141,7 @@ def test_populated_0024_history_survives_upgrade_and_empty_comparison_downgrade(
         migrations.upgrade(fresh_db)
         assert history(engine) == before
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0025"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0026"
             for table in NEW_TABLES:
                 assert connection.scalar(text(f"SELECT count(*) FROM {table}")) == 0
         migrations.downgrade(fresh_db, "0024")
@@ -170,7 +170,7 @@ def test_populated_comparison_downgrade_is_always_refused(
         with pytest.raises(RuntimeError, match="discard comparison evidence"):
             migrations.downgrade(fresh_db, "0024", allow_data_loss=allow_data_loss)
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0025"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0026"
             assert connection.scalar(text("SELECT count(*) FROM training_cohorts")) == 1
     finally:
         engine.dispose()
@@ -218,7 +218,7 @@ def test_downgrade_waits_for_inflight_insert_then_refuses_to_discard_it(fresh_db
                 with pytest.raises(RuntimeError, match="discard comparison evidence"):
                     future.result(timeout=10)
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0025"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0026"
             assert connection.scalar(text("SELECT count(*) FROM training_cohorts")) == 1
     finally:
         engine.dispose()

@@ -28,4 +28,6 @@ class Alert(Base):
     subject: Mapped[str] = mapped_column(String(240))
     message: Mapped[str] = mapped_column(Text)
     at: Mapped[datetime]
-    acknowledged: Mapped[bool] = mapped_column(default=False)
+    acknowledged: Mapped[bool] = mapped_column(default=False)  # cleared: no longer open
+    cleared_at: Mapped[datetime | None]
+    cleared_by: Mapped[str | None] = mapped_column(String(120))  # a user, or RECOVERED

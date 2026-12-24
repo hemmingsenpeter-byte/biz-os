@@ -19,7 +19,9 @@ from biz_kernel import db
 from biz_kernel.approvals.models import StagedOperation
 from biz_kernel.budgets.service import BudgetBook
 from biz_kernel.evidence import service as evidence
+from biz_kernel.health import service as health
 from biz_kernel.health.models import Schedule
+from biz_kernel.health.pollers import label_of
 from biz_kernel.health.service import register_schedule
 from biz_kernel.heartbeats import service as heartbeats
 from biz_kernel.heartbeats.followthrough import FollowThrough
@@ -36,6 +38,8 @@ from biz_kernel.workflows.gate import KernelGate
 from biz_kernel.workflows.models import SopRun
 
 PACKET_REASON = "packet:"
+POLLER_FAILED = "poller.failed"
+POLLER_FAILURES = 3  # in a row before the owner is told: a blip passes unnoticed, an outage doesn't
 log = logging.getLogger(__name__)
 
 
@@ -89,6 +93,7 @@ class Runtime:
     embedder: Any = None
     follow: FollowThrough = field(default_factory=FollowThrough)
     pollers: list[Callable[[], int]] = field(default_factory=list)
+    _poll_failures: dict[str, int] = field(default_factory=dict)
 
     # -------------------------------------------------------------- memory
 
@@ -124,20 +129,48 @@ class Runtime:
         return {name: parse_cadence(r.heartbeat_cadence) for name, r in self.manifest.roles.items()}
 
     def poll(self) -> int:
-        """Run capability pollers (e.g. pull new mail). One failing poller never blocks the rest."""
+        """Run capability pollers (e.g. pull new mail). One failing poller never blocks the rest.
+
+        A poller that keeps failing raises an alert: intake that has quietly stopped looks
+        exactly like a quiet day. The alert clears itself on the next success.
+        """
         total = 0
         for poller in self.pollers:
+            label = label_of(poller)
             try:
                 total += poller()
-            except Exception:
-                log.exception("poller %s failed", getattr(poller, "__name__", poller))
+            except Exception as exc:
+                log.exception("poller %s failed", label)
+                self._poll_failures[label] = failures = self._poll_failures.get(label, 0) + 1
+                if failures >= POLLER_FAILURES:
+                    self._poller_alert(label, f"{type(exc).__name__}: {exc}"[:300])
+            else:
+                # Also on the first success after a restart: the alert outlives the process.
+                if self._poll_failures.get(label, 1):
+                    self._poller_alert(label, None)
+                self._poll_failures[label] = 0
         return total
+
+    def _poller_alert(self, label: str, error: str | None) -> None:
+        """Raise the alert for this poller, or clear it when `error` is None. Never raises."""
+        try:
+            with db.session_scope() as s:
+                now = db.utcnow()
+                if error is None:
+                    health.clear_subject(s, POLLER_FAILED, label, health.RECOVERED, now)
+                    return
+                message = f"{label} has failed {POLLER_FAILURES} times in a row. {error}"
+                health.raise_alert(s, POLLER_FAILED, label, message, now, recurring=True)
+        except Exception:
+            log.exception("could not record the health of poller %s", label)
 
     def tick(self, now: datetime | None = None) -> list[str]:
         """One heartbeat cycle; commits so started workflows can see the claimed work."""
         self.poll()  # before reading the clock: wake-ups it enqueues must be due now
         now = now or db.utcnow()
         with db.session_scope() as s:
+            active = {f"heartbeat:{role}" for role in self.manifest.roles}
+            health.retire_schedules(s, "heartbeat:", active, now)
             for role, every in self.cadences().items():
                 name = f"heartbeat:{role}"
                 if s.scalar(select(Schedule.id).where(Schedule.name == name)) is None:

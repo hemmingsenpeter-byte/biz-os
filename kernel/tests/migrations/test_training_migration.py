@@ -128,7 +128,7 @@ def test_populated_training_downgrade_requires_explicit_data_loss(fresh_db: str)
         with pytest.raises(RuntimeError, match="drops training records"):
             migrations.downgrade(fresh_db, "0023")
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0025"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0026"
             assert connection.scalar(text("SELECT count(*) FROM training_draft_snapshots")) == 1
         migrations.downgrade(fresh_db, "0023", allow_data_loss=True)
         assert set(TABLES).isdisjoint(inspect(engine).get_table_names())

@@ -51,9 +51,8 @@ HIVE stays shadow-only and M7-M9 stay frozen. No packet schema, port interface o
 ### Waiting on the owner
 
 - **Edited replies, local times and withheld numbers.** All three change what is
-  sent, so they are prepared and tested on `claude/owner-decision-sends`, which sits
-  on top of the review branch. Until it merges, an edited reply fails instead of
-  sending, and meeting times go out in UTC.
+  sent, so they are on this branch, `claude/owner-decision-sends`, for a yes before
+  it merges. Details are in the sprint document, section C.
 - **Being told when something waits.** Nothing leaves the console when a request
   arrives or an alert is raised, so the owner has to look. An email or push is a new
   kind of send, so it needs a decision.

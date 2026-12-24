@@ -114,6 +114,10 @@ meeting was booked. Shared job activity retains its original event label.
   rules** (`policy`). These corrections are what the roles are trained on.
 - **Save as version N** stores the edit as a new pending revision. It approves
   nothing: review the new revision, then use **Approve** as usual.
+- Editing a message changes the waiting message itself, and the send gate checks it
+  as you save: a link that is not allowed, or someone who has opted out, is refused
+  with the reason. Who it goes to cannot be edited. Nor can the meeting times in an
+  offer, because a reply of "2" is matched to them.
 - Request text can come from outside people. It is displayed and edited strictly
   as text.
 

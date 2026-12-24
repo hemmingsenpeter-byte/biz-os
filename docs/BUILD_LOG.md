@@ -36,7 +36,17 @@ HIVE stays shadow-only and M7-M9 stay frozen. No packet schema, port interface o
 
 ### Checks
 
-CHECKS_PLACEHOLDER
+- `pytest`: 1368 passed, 1 skipped (1294 before). `ruff`, `mypy` (354 files) and
+  `biz doctor` for both apps are clean.
+- Console lint, type check, build and the two browser acceptance tests pass. A scan
+  of every page at 320, 390, 820 and 1440 px found no text under 12 px, low contrast,
+  small touch target, unnamed control or sideways scrolling.
+- The receptionist fixture smoke check passes all four cases. The populated upgrade
+  drill passes from `bdf10e6` to schema `0026`.
+- **Not run here:** anything that needs Docker or a virtual machine, which means the
+  container build, the restore drill, `nightly.sh` against a real stack and the
+  appliance's provisioning script. CI runs the first two on a pull request. Run
+  `nightly.sh` once by hand on the Mac mini before relying on it.
 
 ### Waiting on the owner
 

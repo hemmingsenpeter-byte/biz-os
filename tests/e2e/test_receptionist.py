@@ -666,7 +666,9 @@ def test_second_slot_reply_on_a_thread_escalates(live: Live) -> None:
     live.model.script({"intent": "choose_slot", "slot_index": 1, "confidence": 0.95})
     _reply(live, subject, "no, the second", pid="r-3")
     second = live.run_for("handle_reply", live.packets("reply.received")[1].id)
-    assert live.finish(second)["status"] == "done"
+    assert live.finish(second)["status"] == "escalated"
+    with db.session_scope() as s:
+        assert s.get(Task, second.task_id).status == "open"  # someone still has to answer it
     esc = live.packets("escalation.raised")
     assert len(esc) == 1 and "already proposed" in esc[0].payload["reason"]
     assert live.cal.events == {}
@@ -686,7 +688,9 @@ def test_out_of_range_slot_escalates_without_booking(live: Live) -> None:
     live.model.script({"intent": "choose_slot", "slot_index": 7, "confidence": 0.99})
     _reply(live, subject, "the seventh one")
     run = live.run_for("handle_reply", live.packets("reply.received")[0].id)
-    assert live.finish(run)["status"] == "done"
+    assert live.finish(run)["status"] == "escalated"
+    with db.session_scope() as s:
+        assert s.get(Task, run.task_id).status == "open"  # someone still has to answer it
     esc = live.packets("escalation.raised")
     assert len(esc) == 1 and "not one of the 3 offered" in esc[0].payload["reason"]
     assert live.cal.events == {} and live.packets("meeting.booked") == []
@@ -698,7 +702,9 @@ def test_other_intent_and_low_confidence_escalate(live: Live) -> None:
     live.model.script({"intent": "choose_slot", "slot_index": 0, "confidence": 0.4})
     _reply(live, subject, "maybe the first?")
     run = live.run_for("handle_reply", live.packets("reply.received")[0].id)
-    assert live.finish(run)["status"] == "done"
+    assert live.finish(run)["status"] == "escalated"
+    with db.session_scope() as s:
+        assert s.get(Task, run.task_id).status == "open"  # someone still has to answer it
     assert len(live.packets("escalation.raised")) == 1 and live.cal.events == {}
 
 
@@ -716,7 +722,9 @@ def test_slot_taken_since_the_offer_escalates(live: Live) -> None:
     live.model.script({"intent": "choose_slot", "slot_index": 0, "confidence": 0.9})
     _reply(live, subject, "the first")
     run = live.run_for("handle_reply", live.packets("reply.received")[0].id)
-    assert live.finish(run)["status"] == "done"
+    assert live.finish(run)["status"] == "escalated"
+    with db.session_scope() as s:
+        assert s.get(Task, run.task_id).status == "open"  # someone still has to answer it
     esc = live.packets("escalation.raised")
     assert len(esc) == 1 and "no longer free" in esc[0].payload["reason"]
     assert len(live.cal.events) == 1 and live.packets("meeting.booked") == []

@@ -65,6 +65,11 @@ steps:
       reason: "{{steps.plan.output.reason}}"
       raised_by: receptionist
       packet_id: "{{packet.id}}"
+  # The owner has to answer it, so the task stays open: it is not done because it was passed on.
+  - id: await_owner
+    kind: stop
+    when: "{{steps.plan.output.action}} == escalate"
+    status: escalated
   - id: confirm
     kind: approve
     when: "{{steps.plan.output.action}} == book"

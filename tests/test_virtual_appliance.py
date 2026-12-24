@@ -174,7 +174,7 @@ def test_cli_requires_explicit_outbound_network_opt_in(host, monkeypatch, capsys
         sys, "argv", ["virtual_appliance", "--state", str(host.directory), "start", *flag]
     )
     vm.main()
-    start.assert_called_once_with(host.directory.resolve(), network=network)
+    start.assert_called_once_with(host.directory.resolve(), network=network, expose_web=False)
     assert json.loads(capsys.readouterr().out)["network_enabled"] is network
 
 

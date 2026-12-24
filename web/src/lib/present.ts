@@ -106,11 +106,21 @@ export const STATES: Record<TaskState, string> = {
   closed: "Closed",
 };
 
-// A role below its confidence threshold records the numbers; the owner needs the meaning.
-export const handover = (reason: string) =>
-  /^confidence .* is below/.test(reason)
-    ? "The role was not sure enough to decide this by itself."
-    : reason;
+// Roles record codes and numbers; the owner needs to know what they mean.
+const REPLIES: Record<string, string> = {
+  question: "They asked a question, so it needs your answer.",
+  reschedule: "They want a different time.",
+  decline: "They are not going ahead.",
+  other: "Their reply doesn\u2019t pick one of the times offered.",
+};
+export function handover(reason: string): string {
+  if (/^confidence .* is below/.test(reason))
+    return "The role was not sure enough to decide this by itself.";
+  if (/^low confidence reading the reply/.test(reason))
+    return "The role could not tell which time they want.";
+  const intent = /^customer reply needs a person: (\w+)$/.exec(reason)?.[1];
+  return (intent && REPLIES[intent]) || reason;
+}
 
 export function stateReason(task: Task): string {
   if (task.state === "waiting")

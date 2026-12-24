@@ -361,6 +361,9 @@
   color: #3f5b50;
   margin: 0 0 14px;
 }
+.version-pill {
+  white-space: nowrap;
+}
 .decision-buttons {
   display: grid;
   gap: 9px;
@@ -633,6 +636,9 @@
   }
   .decision-intro {
     display: none;
+  }
+  .decision-card .decision-result {
+    margin-bottom: 9px;
   }
   .decision-buttons {
     grid-auto-flow: column;

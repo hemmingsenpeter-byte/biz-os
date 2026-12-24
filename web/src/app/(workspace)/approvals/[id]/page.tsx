@@ -686,7 +686,7 @@ export default function ApprovalPage({
                   )
                 ) : (
                   <>
-                    <p className="decision-intro">
+                    <p className="decision-result">
                       {request.status === "approved"
                         ? "Approved. Waiting for the role to carry it out."
                         : request.status === "executed"

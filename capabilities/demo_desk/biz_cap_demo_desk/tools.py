@@ -93,5 +93,6 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             },
             send_reply,
             "Send a reply to the requester",
+            title="Send a reply",
         )
     )

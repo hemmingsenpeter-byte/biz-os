@@ -50,8 +50,15 @@ def me(user: CurrentUser) -> UserOut:
 
 
 @router.post("/logout", status_code=204)
-def logout(response: Response) -> None:
-    response.delete_cookie(config.SESSION_COOKIE)
+def logout(request: Request, response: Response, session: DbSession) -> None:
+    """Works with or without a live session, so signing out never fails."""
+    cookie = request.cookies.get(config.SESSION_COOKIE)
+    user_id = tokens.end_session(session, cookie) if cookie else None
+    if user_id is not None:
+        record(session, f"user:{user_id}", "auth", "sign_out")
+    response.delete_cookie(
+        config.SESSION_COOKIE, httponly=True, samesite="lax", secure=config.cookie_secure()
+    )
 
 
 class MagicRequest(BaseModel):
@@ -118,7 +125,7 @@ def register_begin(
         user = session.get(User, uid) if uid else None
     else:
         cookie = request.cookies.get(config.SESSION_COOKIE)
-        uid = tokens.read_session(cookie) if cookie else None
+        uid = tokens.read_session(session, cookie) if cookie else None
         user = session.get(User, uid) if uid else None
     if user is None or not user.active:
         raise HTTPException(401, "not allowed to register a passkey")

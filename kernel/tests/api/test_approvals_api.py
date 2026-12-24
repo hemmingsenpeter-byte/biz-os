@@ -187,3 +187,93 @@ def test_approval_cards_link_to_approval_task_and_run(client, session):
         f"/v1/approvals/{waiting.id}/edit", json={"version": waiting.version, "inputs": {"a": 3}}
     )
     assert r.status_code == 200 and r.json()["links"] == w["links"]
+
+
+# ---- 2026-12-25 review: requests in plain words, and edits checked when they are saved
+
+
+@pytest.fixture
+def titled(session, client):
+    from biz_kernel.tools.registry import Tool, ToolRegistry
+
+    registry = ToolRegistry()
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["to", "minutes", "idempotency_key"],
+        "properties": {
+            "to": {"type": "string", "minLength": 3},
+            "minutes": {"type": "integer"},
+            "idempotency_key": {"type": "string"},
+        },
+    }
+    registry.register(
+        Tool("t.send", "t", SideEffect.EXTERNAL, schema, lambda **_: 1, title="Send a message")
+    )
+    client.app.state.registry = registry
+    action = Action(
+        actor="r",
+        tool="t.send",
+        side_effect=SideEffect.EXTERNAL,
+        inputs={"to": "a@example.com", "minutes": 30, "idempotency_key": "k"},
+    )
+    owner = create_user(session, "titled@example.com", "owner", "O")
+    _login(client, owner)
+    return staged.stage(session, action, "owner", "needs ok")
+
+
+def test_a_request_is_titled_in_plain_words(client, session, titled):
+    task = Task(title="Offer a meeting", status="open")
+    session.add(task)
+    session.flush()
+    session.add(
+        SopRun(id="r:s:1", role="r", sop="s", task_id=task.id, waiting_op_id=str(titled.id))
+    )
+    session.flush()
+    (listed,) = client.get("/v1/approvals").json()
+    assert (listed["title"], listed["task_title"]) == ("Send a message", "Offer a meeting")
+    assert client.get(f"/v1/approvals/{titled.id}").json()["title"] == "Send a message"
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [({"to": ""}, "to:"), ({"minutes": "soon"}, "minutes:"), ({"extra": 1}, "extra")],
+)
+def test_an_edit_the_tool_would_refuse_is_refused_on_save(client, session, titled, change, says):
+    """Before: it was accepted, approved by the owner, and only then failed the run."""
+    url = f"/v1/approvals/{titled.id}/edit"
+    refused = client.post(url, json={"version": 1, "inputs": {**titled.inputs, **change}})
+    assert refused.status_code == 422 and says in refused.json()["detail"]
+    op = session.get(StagedOperation, titled.id)
+    assert (op.version, op.status) == (1, "pending")
+    # The key is the server's: leaving it out is fine, because the original is put back.
+    fine = client.post(url, json={"version": 1, "inputs": {"to": "b@example.com", "minutes": 45}})
+    assert fine.status_code == 200 and fine.json()["inputs"]["idempotency_key"] == "k"
+
+
+def test_bad_limits_are_refused_not_a_server_error(client, session):
+    _login(client, create_user(session, "limits@example.com", "owner", "O"))
+    assert client.get("/v1/audit", params={"limit": -1}).status_code == 422
+    assert client.get("/v1/audit", params={"limit": 1}).status_code == 200
+
+
+@pytest.mark.parametrize("app", ["demo", "hive"])
+def test_every_tool_that_can_need_approval_has_a_plain_title(app):
+    """The owner never has to approve "Comms Send"."""
+    import importlib
+    from pathlib import Path
+
+    from biz_kernel.loader import load_composition
+    from biz_kernel.policy.types import GATED
+    from biz_kernel.runtime import resolve_port
+    from biz_kernel.tools.registry import ToolRegistry
+
+    root = Path(__file__).parents[3]
+    manifest = load_composition(root / "apps" / app, root)
+    demo = load_composition(root / "apps" / "demo", root)
+    ports = {slot: resolve_port(name) for slot, name in demo.ports.items()}
+    registry = ToolRegistry()
+    for cap in manifest.capabilities:
+        importlib.import_module(f"biz_cap_{cap}").register(registry, ports)
+    untitled = [t.name for t in registry.tools.values() if t.side_effect in GATED and not t.title]
+    assert untitled == []

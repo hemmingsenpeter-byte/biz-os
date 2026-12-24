@@ -202,6 +202,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             ),
             request_signature,
             "Ask the signers to sign a document, once per idempotency key",
+            title="Ask for a signature",
         ),
     ):
         registry.register(tool)

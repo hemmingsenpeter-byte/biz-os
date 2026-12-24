@@ -412,6 +412,7 @@ def register(
             ),
             send,
             "Send a queued message once; uncertain sends wait for reconcile",
+            title="Send a message",
         ),
         Tool(
             f"{CAP}.reconcile",

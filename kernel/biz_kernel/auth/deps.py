@@ -28,7 +28,7 @@ def current_user(
 ) -> User:
     if not biz_session:
         raise HTTPException(401, "not signed in")
-    user_id = tokens.read_session(biz_session)
+    user_id = tokens.read_session(session, biz_session)
     user = session.get(User, user_id) if user_id else None
     if user is None or not user.active:
         raise HTTPException(401, "not signed in")

@@ -45,7 +45,7 @@ class AuthChallenge(Base):
 
 
 class UsedToken(Base):
-    """Single-use tokens (magic links, invites) are recorded here once redeemed."""
+    """Tokens that no longer work: redeemed links and invites, and signed-out sessions."""
 
     __tablename__ = "auth_used_tokens"
     token_sha256: Mapped[str] = mapped_column(String(64), primary_key=True)

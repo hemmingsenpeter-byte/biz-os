@@ -18,6 +18,8 @@ from biz_kernel.approvals.models import StagedOperation
 from biz_kernel.auth.deps import CurrentUser, DbSession
 from biz_kernel.auth.models import User
 from biz_kernel.control import service as control
+from biz_kernel.records.models import Task
+from biz_kernel.tools.registry import ToolRegistry
 from biz_kernel.workflows.models import SopRun, SopStep
 
 Decide = Callable[..., Any]
@@ -40,6 +42,9 @@ class ApprovalOut(BaseModel):
     task_id: uuid.UUID | None = None
     job_id: uuid.UUID | None = None
     links: dict[str, str] = Field(default_factory=dict)
+    # Additive: what is being asked, in plain words, and the work it is part of.
+    title: str = ""
+    task_title: str | None = None
 
 
 class ApproveIn(BaseModel):
@@ -111,15 +116,25 @@ def _run_for(session: Session, op: StagedOperation) -> SopRun | None:
     return session.get(SopRun, step.run_id) if step is not None else None
 
 
-def card(session: Session, op: StagedOperation) -> ApprovalOut:
+def _registry(request: Request) -> ToolRegistry | None:
+    registry = getattr(request.app.state, "registry", None)
+    return registry if isinstance(registry, ToolRegistry) else None
+
+
+def card(
+    session: Session, op: StagedOperation, registry: ToolRegistry | None = None
+) -> ApprovalOut:
     """An approval as the owner sees it, linked to itself and to its run, task and job."""
     out = ApprovalOut.model_validate(op)
+    if registry is not None and op.tool in registry.tools:
+        out.title = registry.get(op.tool).title
     links = {"self": f"/v1/approvals/{op.id}"}
     run = _run_for(session, op)
     if run is not None:
         out.run_id, out.task_id, out.job_id = run.id, run.task_id, run.job_id
         if run.task_id is not None:
             links["task"] = f"/v1/tasks/{run.task_id}"
+            out.task_title = session.scalar(select(Task.title).where(Task.id == run.task_id))
         if run.job_id is not None:
             links["job"] = f"/v1/jobs/{run.job_id}/timeline"
     out.links = links
@@ -136,6 +151,8 @@ def _translate(exc: Exception) -> HTTPException:
         return HTTPException(409, str(exc))
     if isinstance(exc, staged.NotAuthorised):
         return HTTPException(403, str(exc))
+    if isinstance(exc, staged.InvalidInputs):
+        return HTTPException(422, f"This change can't be used. {exc}")
     return HTTPException(409, str(exc))
 
 
@@ -143,12 +160,12 @@ def router() -> APIRouter:
     r = APIRouter(prefix="/approvals", tags=["approvals"])
 
     @r.get("", response_model=list[ApprovalOut])
-    def queue(_: CurrentUser, session: DbSession) -> list[ApprovalOut]:
-        return [card(session, op) for op in staged.pending(session)]
+    def queue(_: CurrentUser, session: DbSession, request: Request) -> list[ApprovalOut]:
+        return [card(session, op, _registry(request)) for op in staged.pending(session)]
 
     @r.get("/{op_id}", response_model=ApprovalOut)
-    def one(op_id: uuid.UUID, _: CurrentUser, session: DbSession) -> ApprovalOut:
-        return card(session, _load(session, op_id))
+    def one(op_id: uuid.UUID, _: CurrentUser, session: DbSession, request: Request) -> ApprovalOut:
+        return card(session, _load(session, op_id), _registry(request))
 
     @r.post("/{op_id}/approve", response_model=ApprovalOut)
     def approve(
@@ -168,7 +185,7 @@ def router() -> APIRouter:
         except (staged.ApprovalError, LookupError) as exc:
             raise _translate(exc) from exc
         session.expire_all()
-        return card(session, _load(session, op_id))
+        return card(session, _load(session, op_id), _registry(request))
 
     @r.post("/{op_id}/reject", response_model=ApprovalOut)
     def reject(
@@ -182,10 +199,12 @@ def router() -> APIRouter:
         except (staged.ApprovalError, LookupError) as exc:
             raise _translate(exc) from exc
         session.expire_all()
-        return card(session, _load(session, op_id))
+        return card(session, _load(session, op_id), _registry(request))
 
     @r.post("/{op_id}/edit", response_model=ApprovalOut)
-    def edit(op_id: uuid.UUID, body: EditIn, user: CurrentUser, session: DbSession) -> ApprovalOut:
+    def edit(
+        op_id: uuid.UUID, body: EditIn, user: CurrentUser, session: DbSession, request: Request
+    ) -> ApprovalOut:
         _may_decide(user, _load(session, op_id))
         try:
             op = staged.edit(
@@ -196,8 +215,9 @@ def router() -> APIRouter:
                 reason=body.reason,
                 severity=body.severity,
                 version=body.version,
+                registry=_registry(request),
             )
-            return card(session, op)
+            return card(session, op, _registry(request))
         except staged.ApprovalError as exc:
             raise _translate(exc) from exc
 

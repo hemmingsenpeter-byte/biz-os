@@ -264,6 +264,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             _obj({"to": _STR, **idem}, ["to", "idempotency_key"]),
             text_back,
             "Send the fixed templated text-back SMS",
+            title="Text back a missed call",
         ),
         Tool(
             f"{CAP}.reply",
@@ -275,6 +276,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             ),
             reply,
             "Reply to an enquirer",
+            title="Reply to an enquiry",
         ),
     ]
     for t in tools:

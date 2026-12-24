@@ -8,6 +8,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+import jsonschema
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -32,6 +33,10 @@ class ApprovalError(Exception):
 
 class StaleVersion(ApprovalError):
     pass
+
+
+class InvalidInputs(ApprovalError):
+    """An edit the tool itself would refuse. Said now, not after the owner has approved it."""
 
 
 class NotApproved(ApprovalError):
@@ -146,6 +151,19 @@ def approve(session: Session, op_id: uuid.UUID, by: str, version: int) -> Staged
     return op
 
 
+def check_inputs(registry: ToolRegistry, tool: str, inputs: dict[str, Any]) -> None:
+    """Raise InvalidInputs unless the tool would accept these arguments."""
+    known = registry.tools.get(tool)
+    if known is None:
+        return  # no longer loaded: execute refuses it by its own rule
+    error = jsonschema.exceptions.best_match(
+        jsonschema.Draft202012Validator(known.schema).iter_errors(inputs)
+    )
+    if error is not None:
+        where = ".".join(str(part) for part in error.absolute_path)
+        raise InvalidInputs(f"{where}: {error.message}" if where else error.message)
+
+
 def edit(
     session: Session,
     op_id: uuid.UUID,
@@ -155,8 +173,11 @@ def edit(
     severity: str | None = None,
     *,
     version: int,
+    registry: ToolRegistry | None = None,
 ) -> StagedOperation:
     """Change inputs: bumps the version and clears any approval.
+
+    With a `registry`, inputs the tool would refuse are refused here (InvalidInputs).
 
     `version` is the version the editor saw. When it is no longer current, the edit is
     refused (StaleVersion), so two people editing at once can't overwrite each other.
@@ -177,6 +198,8 @@ def edit(
     inputs = _json(new_inputs)
     if IDEMPOTENCY_KEY in op.inputs:
         inputs[IDEMPOTENCY_KEY] = op.inputs[IDEMPOTENCY_KEY]
+    if registry is not None:
+        check_inputs(registry, op.tool, inputs)
     if by and by != op.actor and inputs != op.inputs:
         session.add(
             Correction(
@@ -360,9 +383,11 @@ def pending(session: Session, approver: str | None = None) -> list[StagedOperati
 __all__ = [
     "AlreadyExecuted",
     "ApprovalError",
+    "InvalidInputs",
     "NotApproved",
     "StaleVersion",
     "approve",
+    "check_inputs",
     "corrections",
     "datetime",
     "digest",

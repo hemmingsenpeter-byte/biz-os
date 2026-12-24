@@ -39,6 +39,7 @@ class Tool:
     inner: tuple[str, ...] = ()  # tools a composite tool calls (strictest-gate rule)
     wants_actor: bool = False  # fn also receives the verified caller as `actor=`
     cost_usd: float | Callable[[dict[str, Any]], float] = 0  # per-call price, maybe from args
+    title: str = ""  # what the owner is asked to approve, in plain words ("Send a message")
 
     def cost_for(self, args: dict[str, Any]) -> float:
         return float(self.cost_usd(args) if callable(self.cost_usd) else self.cost_usd)

@@ -7,7 +7,7 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from webauthn import (
     generate_authentication_options,
@@ -29,6 +29,8 @@ class PasskeyError(ValueError):
 
 
 def _store(session: Session, kind: str, user_id: uuid.UUID | None, challenge: bytes) -> uuid.UUID:
+    # Abandoned prompts leave a row each, and starting one needs no sign-in.
+    session.execute(delete(AuthChallenge).where(AuthChallenge.expires_at < utcnow()))
     row = AuthChallenge(
         kind=kind,
         user_id=user_id,

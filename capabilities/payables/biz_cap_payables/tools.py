@@ -440,6 +440,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             ),
             bill_post,
             "Post a matched bill to accounting as a draft, once per key; the amount must match",
+            title="Post a supplier bill",
         ),
         Tool(
             "payables.bank_change_request",
@@ -467,6 +468,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             ),
             bank_change_confirm,
             "Apply a bank change after a call-back to the supplier's number on record",
+            title="Change a supplier's bank details",
         ),
         Tool(
             "payables.due",

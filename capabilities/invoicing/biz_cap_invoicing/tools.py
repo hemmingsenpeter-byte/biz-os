@@ -360,6 +360,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             ),
             invoice_post,
             "Post a drafted invoice to the accounting system as a draft, once per key",
+            title="Post an invoice",
         ),
         Tool(
             "invoicing.receivables",

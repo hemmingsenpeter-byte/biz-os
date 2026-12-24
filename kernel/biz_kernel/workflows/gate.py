@@ -40,6 +40,7 @@ class KernelGate:
                     {"type": "object"},
                     _acknowledge,
                     "Placeholder for an explicit approval step",
+                    title="Confirm the next step",
                 )
             )
 

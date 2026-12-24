@@ -198,5 +198,6 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             ),
             book,
             "Book a calendar event once per idempotency key",
+            title="Book a meeting",
         )
     )

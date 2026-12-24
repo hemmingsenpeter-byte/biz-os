@@ -71,7 +71,7 @@ def _v1() -> APIRouter:
         job_id: uuid.UUID,
         _: CurrentUser,
         session: DbSession,
-        limit: Annotated[int, Query(le=1000)] = 200,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     ) -> list[Packet]:
         return timeline(session, job_id)[:limit]
 
@@ -88,7 +88,7 @@ def _v1() -> APIRouter:
         _: OwnerUser,
         session: DbSession,
         kind: str | None = None,
-        limit: Annotated[int, Query(le=1000)] = 100,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 100,
     ) -> list[AuditEntry]:
         q = select(AuditEntry).order_by(AuditEntry.id.desc()).limit(limit)
         if kind:

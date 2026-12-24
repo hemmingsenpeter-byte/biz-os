@@ -164,6 +164,24 @@ def check_inputs(registry: ToolRegistry, tool: str, inputs: dict[str, Any]) -> N
         raise InvalidInputs(f"{where}: {error.message}" if where else error.message)
 
 
+def _revise(
+    session: Session, registry: ToolRegistry, op: StagedOperation, inputs: dict[str, Any]
+) -> None:
+    known = registry.tools.get(op.tool)
+    if known is None or inputs == op.inputs:
+        return
+    for name in known.fixed:
+        if inputs.get(name) != op.inputs.get(name):
+            raise InvalidInputs(f'"{name}" can\'t be changed here. Reject this one instead')
+    if known.revise is None:
+        return
+    try:
+        with session.begin_nested():  # a refused edit leaves the tool's copy as it was
+            known.revise(session, dict(op.inputs), dict(inputs))
+    except (ValueError, LookupError) as exc:
+        raise InvalidInputs(str(exc)) from exc
+
+
 def edit(
     session: Session,
     op_id: uuid.UUID,
@@ -177,7 +195,9 @@ def edit(
 ) -> StagedOperation:
     """Change inputs: bumps the version and clears any approval.
 
-    With a `registry`, inputs the tool would refuse are refused here (InvalidInputs).
+    With a `registry`, inputs the tool would refuse are refused here (InvalidInputs), and a
+    tool that keeps its own copy of the proposal takes on the edit (`Tool.revise`). Either
+    way nothing runs: the new version still needs its own approval.
 
     `version` is the version the editor saw. When it is no longer current, the edit is
     refused (StaleVersion), so two people editing at once can't overwrite each other.
@@ -200,6 +220,7 @@ def edit(
         inputs[IDEMPOTENCY_KEY] = op.inputs[IDEMPOTENCY_KEY]
     if registry is not None:
         check_inputs(registry, op.tool, inputs)
+        _revise(session, registry, op, inputs)
     if by and by != op.actor and inputs != op.inputs:
         session.add(
             Correction(

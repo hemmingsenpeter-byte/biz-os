@@ -23,6 +23,7 @@ import typer
 import yaml
 from biz_kernel.cli.main import doctor_cmd
 from biz_kernel.loader import LoadError, load_composition
+from biz_kernel.localtime import business_timezone
 from biz_kernel.tools.shadow import mode_problems
 from biz_port_sign_docuseal import DocuSealSign
 from sqlalchemy.engine import make_url
@@ -197,13 +198,21 @@ def _validate_database(
 
 
 def _validate_port_values(
-    ports: set[str], environment: dict[str, str], problems: list[str]
+    ports: set[str], environment: dict[str, str], problems: list[str], *, local_zone: str = "UTC"
 ) -> None:
     if "mail_m365" in ports:
+        mailbox_zone = environment.get("BIZ_M365_TZ") or "UTC"
         try:
-            ZoneInfo(environment.get("BIZ_M365_TZ") or "UTC")
+            ZoneInfo(mailbox_zone)
         except (ValueError, ZoneInfoNotFoundError):
             problems.append("BIZ_M365_TZ must be a valid IANA time zone")
+        else:
+            if (
+                environment.get("BIZ_M365_TZ") and mailbox_zone != local_zone
+            ):  # else 9 to 5 is worked out in the wrong country
+                problems.append(
+                    f"BIZ_M365_TZ must match limits.day_timezone in policy.yaml ({local_zone})"
+                )
         start = environment.get("BIZ_M365_WORK_START", "09:00")
         end = environment.get("BIZ_M365_WORK_END", "17:00")
         try:
@@ -553,7 +562,7 @@ def validate(config: dict[str, Any], root: Path, *, compose_dir: Path | None = N
             "DocuSeal DATABASE_URL",
             problems,
         )
-    _validate_port_values(ports, api, problems)
+    _validate_port_values(ports, api, problems, local_zone=business_timezone(manifest))
     _validate_signing(services, ports, api, problems)
     _validate_storage(services, compose_dir, require_existing=not demo, problems=problems)
     _validate_routes(services, config.get("networks", {}), root, compose_dir, problems)

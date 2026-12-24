@@ -45,6 +45,7 @@ invoicing:
   #   body: "..."
 intake:
   mail_lookback_hours: 24
+  default_country_code: "64"   # 021 555 0199 and +64 21 555 0199 are the same person
 budgets_usd_month:
   receptionist: 10
   estimator: 40

@@ -80,6 +80,7 @@ export type Approval = {
   title: string;
   task_title: string | null;
   details: Record<string, string>;
+  fixed: string[];
 };
 export type Task = {
   id: string;

@@ -46,6 +46,7 @@ class ApprovalOut(BaseModel):
     title: str = ""
     task_title: str | None = None
     details: dict[str, str] = Field(default_factory=dict)  # what the ids in `inputs` stand for
+    fixed: list[str] = Field(default_factory=list)  # inputs an edit may not change
 
 
 class ApproveIn(BaseModel):
@@ -129,7 +130,7 @@ def card(
     out = ApprovalOut.model_validate(op)
     if registry is not None and op.tool in registry.tools:
         tool = registry.get(op.tool)
-        out.title = tool.title
+        out.title, out.fixed = tool.title, list(tool.fixed)
         if tool.details is not None:
             try:
                 out.details = tool.details(session, dict(op.inputs))

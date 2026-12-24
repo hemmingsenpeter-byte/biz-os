@@ -91,12 +91,12 @@ steps:
     when: "{{steps.plan.output.action}} == book"
     packet: meeting.booked
     evidence: reply.handled
-    summary: "Meeting booked with {{packet.payload.sender}}: {{steps.plan.output.slot_label}}"
+    summary: "Meeting booked with {{packet.payload.sender}}: {{steps.book.output.label}}"
     payload:
       meeting_id: "{{steps.book.output.meeting_id}}"
       party_id: "{{steps.thread.output.party_id}}"
       starts_at: "{{steps.book.output.starts_at}}"
-  # The confirmation is fixed text built from the booked slot: model output never reaches it.
+  # The confirmation is fixed text built from what was booked: model output never reaches it.
   - id: outbox
     kind: tool
     when: "{{steps.plan.output.action}} == book"
@@ -104,8 +104,8 @@ steps:
     args:
       channel: mail
       to: "{{steps.thread.output.to}}"
-      subject: "Meeting confirmed: {{steps.plan.output.slot_label}}"
-      body: "Hello, your meeting is booked for {{steps.plan.output.slot_label}}. We look forward to seeing you."
+      subject: "Meeting confirmed: {{steps.book.output.label}}"
+      body: "Hello, your meeting is booked for {{steps.book.output.label}}. We look forward to seeing you."
       party_id: "{{steps.thread.output.party_id}}"
       expected_to: "{{steps.thread.output.to}}"
   - id: gate

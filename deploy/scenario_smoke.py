@@ -29,6 +29,7 @@ from biz_kernel.approvals.models import StagedOperation
 from biz_kernel.audit.log import AuditEntry
 from biz_kernel.contracts.ports import InboundMessage
 from biz_kernel.evidence.models import EvidenceEvent
+from biz_kernel.localtime import business_timezone
 from biz_kernel.models.local_ollama import verify_local_ollama
 from biz_kernel.packets.bus import Packet
 from biz_kernel.records.models import Task
@@ -320,7 +321,7 @@ def execute(
                     with db.session_scope() as session:
                         drafts = session.scalars(select(Outbox)).all()
                         slots = offer["steps"]["slots"]["output"]["slots"]
-                        expected = render_offer(slots)
+                        expected = render_offer(slots, business_timezone(rt.manifest))
                         accurate = (
                             len(drafts) == 1
                             and drafts[0].body == expected["body"]

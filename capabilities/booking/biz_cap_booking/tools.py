@@ -9,12 +9,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from biz_kernel.contracts.ports import CalendarEvent, CalendarPort
+from biz_kernel.localtime import long_time, zone
 from biz_kernel.policy.types import SideEffect
 from biz_kernel.tools.registry import Tool, ToolRegistry
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from biz_cap_booking import config
 from biz_cap_booking.models import Meeting
 from biz_cap_booking.rendering import render_offer as render_offer_text
 
@@ -32,12 +34,16 @@ def _aware(text: str) -> datetime:
 
 
 def spread(slots: list[Any], limit: int) -> list[Any]:
-    """Up to `limit` slots, preferring different days so the offer has real choice."""
+    """Up to `limit` slots, preferring different days so the offer has real choice.
+
+    Days are the business's own: one working day can span two dates in UTC."""
+    local = zone(config.timezone())
     picked: list[Any] = []
     days: set[Any] = set()
     for s in slots:
-        if s.start.date() not in days and len(picked) < limit:
-            days.add(s.start.date())
+        day = s.start.astimezone(local).date()
+        if day not in days and len(picked) < limit:
+            days.add(day)
             picked.append(s)
     for s in slots:
         if len(picked) >= limit:
@@ -85,6 +91,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             return {
                 "meeting_id": str(prior.id),
                 "starts_at": prior.starts_at.isoformat(),
+                "label": long_time(prior.starts_at, config.timezone()),
                 "external_id": prior.external_id,
             }
         event = CalendarEvent(
@@ -123,13 +130,14 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
         return {
             "meeting_id": str(meeting.id),
             "starts_at": event.start.isoformat(),
+            "label": long_time(event.start, config.timezone()),
             "external_id": ref.id,
         }
 
     def render_offer(
-        session: Session, slots: list[dict[str, str]], timezone: str = "UTC"
+        session: Session, slots: list[dict[str, str]], timezone: str | None = None
     ) -> dict[str, Any]:
-        return render_offer_text(slots, timezone)
+        return render_offer_text(slots, config.timezone() if timezone is None else timezone)
 
     def obj(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
         return {

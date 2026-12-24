@@ -149,10 +149,12 @@ function EditForm({
 }) {
   const [baseline, setBaseline] = useState(request);
   const initialEntries = fields(baseline.inputs);
+  const editable = (key: string, value: unknown) =>
+    typeof value === "string" && !request.fixed.includes(key);
   const [draft, setDraft] = useState<Record<string, string>>(() =>
     Object.fromEntries(
-      initialEntries.filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string",
+      initialEntries.filter((entry): entry is [string, string] =>
+        editable(...entry),
       ),
     ),
   );
@@ -179,7 +181,7 @@ function EditForm({
     const latestText = Object.fromEntries(
       Object.entries(request.inputs).filter(
         (entry): entry is [string, string] =>
-          typeof entry[1] === "string" && !isTechnical(entry[0]),
+          editable(...entry) && !isTechnical(entry[0]),
       ),
     );
     setDraft({ ...latestText, ...changes });
@@ -214,7 +216,7 @@ function EditForm({
     >
       <div className="input-list">
         {entries.map(([key, value]) => {
-          const original = typeof value === "string" ? value : null;
+          const original = editable(key, value) ? String(value) : null;
           return (
             <div key={key} className="input-field">
               {original === null ? (

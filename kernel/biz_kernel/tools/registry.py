@@ -43,6 +43,10 @@ class Tool:
     # details(session, inputs) -> {label: value}: what the ids in a waiting call stand for, read
     # from the records at the time of asking. Shown to the approver; never passed to the tool.
     details: Callable[[Session, dict[str, Any]], dict[str, str]] | None = None
+    fixed: tuple[str, ...] = ()  # inputs an approver's edit may not change (who it goes to)
+    # revise(session, before, after): an approver edited a waiting call. A tool that keeps its
+    # own copy of what it will do updates it here, or raises ValueError saying why it can't.
+    revise: Callable[[Session, dict[str, Any], dict[str, Any]], None] | None = None
 
     def cost_for(self, args: dict[str, Any]) -> float:
         return float(self.cost_usd(args) if callable(self.cost_usd) else self.cost_usd)

@@ -77,3 +77,28 @@ def run_gate(msg: GateInput, cfg: GateConfig) -> GateReport:
     ):
         reasons.append("recipient_mismatch")
     return GateReport(not reasons, tuple(reasons))
+
+
+_PLAIN = {
+    "empty_body": "it has no text",
+    "too_long": "it is too long",
+    "suppressed": "this person has asked not to be contacted",
+    "recipient_mismatch": "it is addressed to someone else",
+    "channel_mismatch": "the address does not suit this kind of message",
+}
+
+
+def explain(reasons: tuple[str, ...]) -> str:
+    """Why the gate stopped a message, for the person who can change it."""
+    out = []
+    for reason in reasons:
+        code, detail = [*reason.split(":", 1), ""][:2]
+        if code == "link_not_allowed":
+            out.append(f"it has a link that is not on the allowed list ({detail})")
+        elif code == "banned_phrase":
+            out.append(f'it uses "{detail}", which your rules do not allow')
+        elif code == "unrendered_template":
+            out.append(f"it has a blank that was never filled in ({detail})")
+        else:
+            out.append(_PLAIN.get(code, code.replace("_", " ")))
+    return "; ".join(out)

@@ -4,21 +4,17 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from biz_kernel.localtime import span, zone, zone_name
 
 
 def render_offer(slots: list[dict[str, str]], timezone: str = "UTC") -> dict[str, Any]:
-    """Keep slot order and exact instants; every displayed time has an explicit offset."""
-    if not isinstance(timezone, str) or not timezone:
-        raise ValueError("timezone must name an IANA time zone")
-    try:
-        zone = ZoneInfo(timezone)
-    except (ValueError, ZoneInfoNotFoundError) as exc:
-        raise ValueError("timezone must name an IANA time zone") from exc
+    """Keep slot order and exact instants; times read as local time in one named zone."""
+    zone(timezone)
     if not isinstance(slots, list) or not 1 <= len(slots) <= 10:
         raise ValueError("offer needs between one and ten calendar slots")
     normalized = []
-    labels = []
+    lines = []
     seen = set()
     for index, slot in enumerate(slots, 1):
         if not isinstance(slot, dict) or set(slot) != {"start", "end"}:
@@ -33,19 +29,20 @@ def render_offer(slots: list[dict[str, str]], timezone: str = "UTC") -> dict[str
             if start in seen:
                 raise ValueError("offered slot starts must be distinct")
             seen.add(start)
-            first, last = (value.astimezone(zone).isoformat(sep=" ") for value in (start, end))
+            text = span(start, end, timezone)
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError("invalid or ambiguous calendar slot") from exc
         normalized.append({"start": start.isoformat(), "end": end.isoformat()})
-        labels.append(f"{index}. {first} to {last}")
+        lines.append(f"{index}. {text}")
     return {
         "subject": "Meeting times",
         "body": (
             "Thank you for getting in touch. Which of these meeting times suits you?\n\n"
-            f"Time zone: {timezone}. Each time includes its UTC offset.\n"
-            + "\n".join(labels)
+            + "\n".join(lines)
+            + f"\n\nAll times are {zone_name(timezone)}."
             + "\n\nPlease reply with the number of the time that suits you."
         ),
         "slots": normalized,
+        "lines": lines,
         "timezone": timezone,
     }

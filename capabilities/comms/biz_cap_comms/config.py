@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from biz_kernel.localtime import business_timezone
+
 from biz_cap_comms.gate import DEFAULT_MAX_LENGTH, GateConfig
 
 _manifest: Any = None
@@ -29,6 +31,11 @@ def gate_config() -> GateConfig:
         link_domains=tuple(own.get("link_domains", ())),
         max_length={**DEFAULT_MAX_LENGTH, **(own.get("max_length") or {})},
     )
+
+
+def timezone() -> str:
+    """The zone customers and the owner read times in."""
+    return business_timezone(_manifest)
 
 
 DEFAULT_REPLY_TOKEN_DAYS = 14

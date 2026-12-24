@@ -95,6 +95,15 @@ def test_hive_reports_unwired_and_missing_provider_config(
     ]
 
 
+def test_working_hours_must_be_in_the_business_time_zone(
+    compose_config: Callable[..., dict[str, Any]],
+) -> None:
+    config = compose_config("hive", BIZ_M365_TZ="Europe/London")
+    assert preflight.validate(config, preflight.ROOT) == [
+        "BIZ_M365_TZ must match limits.day_timezone in policy.yaml (Pacific/Auckland)"
+    ]
+
+
 def test_preflight_rejects_storage_and_route_exposure(
     compose_config: Callable[[str], dict[str, Any]],
 ) -> None:

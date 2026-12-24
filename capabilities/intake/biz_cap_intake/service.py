@@ -101,6 +101,22 @@ def normalize_phone(raw: str, default_country_code: str | None = None) -> str:
     return digits
 
 
+# Networks spell a withheld caller out on the keypad, so it arrives looking like a number.
+_KEYPAD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "22233344455566677778889999")
+_WITHHELD = frozenset(
+    word.translate(_KEYPAD)
+    for word in ("ANONYMOUS", "BLOCKED", "PRIVATE", "RESTRICTED", "UNAVAILABLE", "UNKNOWN")
+)
+
+
+def can_receive_text(number: str) -> bool:
+    """False for a caller who withheld their number: there is nobody to text."""
+    digits = re.sub(r"\D", "", number)
+    if re.search(r"[a-z]", number, re.I) or not 7 <= len(digits) <= 15:
+        return False
+    return digits not in _WITHHELD and digits.removeprefix("1") not in _WITHHELD
+
+
 def normalize_address(raw: str) -> str:
     """Lowercased, trimmed email, or a normalised phone number."""
     text = raw.strip()
@@ -245,11 +261,13 @@ def receive(
         session.flush()
         return Received(enquiry, None, duplicate)
     # Only a missed call earns the templated text-back, at most once per number per 24h.
-    can_text = (
-        channel == "phone"
-        and not is_opted_out(session, sender, registry)
-        and not recently_texted(session, sender)
-    )
+    # "withheld" is not "no": there is no number for the owner to ring back either.
+    text_back = "no"
+    if channel == "phone":
+        if not can_receive_text(sender):
+            text_back = "withheld"
+        elif not is_opted_out(session, sender, registry) and not recently_texted(session, sender):
+            text_back = "yes"
     key = f"enquiry.received:{channel}:{provider_id}" if provider_id else None
     packet = bus.publish(
         session,
@@ -262,7 +280,7 @@ def receive(
             "summary": _summary(channel, sender, subject, body),
             "contact": sender,
             "verified": False,
-            "text_back": "yes" if can_text else "no",
+            "text_back": text_back,
         },
         idempotency_key=key or f"enquiry.received:{enquiry.id}",
     )

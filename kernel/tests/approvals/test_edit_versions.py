@@ -6,6 +6,7 @@ from biz_kernel.approvals.models import Correction, StagedOperation
 from biz_kernel.auth import tokens
 from biz_kernel.auth.users import create_user
 from biz_kernel.policy.types import Action, SideEffect
+from biz_kernel.tools.registry import Tool, ToolRegistry
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
@@ -71,3 +72,64 @@ def test_locked_edit_refreshes_an_identity_map_snapshot(fresh_db: str) -> None:
             staged.edit(stale, identifier, {"to": "wrong"}, by="owner", version=1)
         stale.rollback()
     engine.dispose()
+
+
+def _revisable(taken: list[tuple[dict, dict]]) -> ToolRegistry:
+    """A tool that keeps its own copy of a proposal, and refuses the word "never"."""
+
+    def revise(session: Session, before: dict, after: dict) -> None:
+        if "never" in after["body"]:
+            raise ValueError("That wording can't be sent")
+        taken.append((before, after))
+
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            "mail.send",
+            "mail",
+            SideEffect.EXTERNAL,
+            {"type": "object", "required": ["body"], "properties": {"body": {"type": "string"}}},
+            lambda session, **kw: "sent",
+            revise=revise,
+        )
+    )
+    return registry
+
+
+def _staged_mail(session: Session) -> StagedOperation:
+    inputs = {"body": "original", "idempotency_key": "k-1"}
+    action = Action(actor="r", tool="mail.send", side_effect=SideEffect.EXTERNAL, inputs=inputs)
+    return staged.stage(session, action, "owner")
+
+
+def test_a_tool_takes_on_an_edit_with_the_original_key(session: Session) -> None:
+    taken: list[tuple[dict, dict]] = []
+    op = _staged_mail(session)
+    inputs = {"body": "better", "idempotency_key": "someone-else"}
+    staged.edit(session, op.id, inputs, by="owner", version=1, registry=_revisable(taken))
+    assert taken == [
+        (
+            {"body": "original", "idempotency_key": "k-1"},
+            {"body": "better", "idempotency_key": "k-1"},
+        )
+    ]
+    assert op.status == "pending" and op.approved_by is None  # an edit approves nothing
+
+
+def test_an_edit_the_tool_refuses_changes_nothing(session: Session) -> None:
+    taken: list[tuple[dict, dict]] = []
+    op = _staged_mail(session)
+    staged.approve(session, op.id, "owner", 1)
+    with pytest.raises(staged.InvalidInputs, match="That wording can't be sent"):
+        staged.edit(
+            session, op.id, {"body": "never"}, by="owner", version=1, registry=_revisable(taken)
+        )
+    assert (op.version, op.status, op.inputs["body"]) == (1, "approved", "original")
+    assert taken == [] and session.scalar(select(func.count()).select_from(Correction)) == 0
+
+
+def test_saving_without_a_change_asks_nothing_of_the_tool(session: Session) -> None:
+    taken: list[tuple[dict, dict]] = []
+    op = _staged_mail(session)
+    staged.edit(session, op.id, dict(op.inputs), by="owner", version=1, registry=_revisable(taken))
+    assert taken == []

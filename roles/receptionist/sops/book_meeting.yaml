@@ -28,6 +28,7 @@ steps:
       expected_to: "{{steps.read.output.from}}"
       meta:   # the reply handler reads these back: it may only book a slot that was offered
         offered_slots: "{{steps.draft.output.slots}}"
+        fixed_lines: "{{steps.draft.output.lines}}"   # an edit may not change these
         enquiry_id: "{{packet.payload.enquiry_id}}"
   - id: gate
     kind: tool

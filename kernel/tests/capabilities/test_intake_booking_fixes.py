@@ -357,3 +357,22 @@ def test_signed_in_users_read_the_original_message(client, session) -> None:  # 
     body = client.get(url).json()
     assert (body["name"], body["body"], body["verified"]) == ("Aroha", "<b>Hello</b>", False)
     assert client.get(f"/v1/intake/enquiries/{uuid.uuid4()}").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("number", "textable"),
+    [
+        ("+447700900001", True),
+        ("07700 900001", True),
+        ("+15125550100", True),
+        ("anonymous", False),
+        ("Private Number", False),
+        ("", False),
+        ("+266696687", False),  # ANONYMOUS on a keypad
+        ("+17378742833", False),  # RESTRICTED, with a country code added
+        ("+8656696", False),  # UNKNOWN
+        ("123", False),
+    ],
+)
+def test_only_a_real_number_can_be_texted(number: str, textable: bool) -> None:
+    assert service.can_receive_text(number) is textable

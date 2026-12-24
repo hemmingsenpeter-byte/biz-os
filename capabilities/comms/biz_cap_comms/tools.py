@@ -13,13 +13,14 @@ from biz_kernel.audit.log import record
 from biz_kernel.contracts.ports import MailPort, OutboundMessage, SendResult, TelephonyPort
 from biz_kernel.db import utcnow
 from biz_kernel.health.service import raise_alert
+from biz_kernel.localtime import long_time, zone
 from biz_kernel.policy.types import SideEffect
 from biz_kernel.tools.registry import Tool, ToolRegistry
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from biz_cap_comms import config, service
-from biz_cap_comms.gate import GateConfig, normalize_address
+from biz_cap_comms.gate import GateConfig, explain, normalize_address
 from biz_cap_comms.models import Outbox
 
 CAP = "comms"
@@ -58,7 +59,13 @@ def _aware(text: str) -> datetime:
 
 
 def _label(start: str) -> str:
-    return _aware(start).astimezone(UTC).strftime("%a %d %b %Y %H:%M UTC")
+    """A slot for the model reading a reply: compact, in the zone the customer was shown."""
+    return _aware(start).astimezone(zone(config.timezone())).strftime("%a %d %b %Y %H:%M %Z")
+
+
+def _spoken(start: str) -> str:
+    """The same slot for a person."""
+    return long_time(_aware(start), config.timezone())
 
 
 def _slots(row: Outbox) -> list[dict[str, str]]:
@@ -154,6 +161,29 @@ def register(
         row.status = "queued" if report.passed else "blocked"
         session.flush()
         return _view(row)
+
+    def revise(session: Session, before: dict[str, Any], after: dict[str, Any]) -> None:
+        """An approver changed the wording of a waiting message: the outbox takes it on.
+
+        `send` still sends only what the outbox holds and refuses any other text, so what is
+        approved next is what goes out."""
+        row = _row(session, before["message_id"])
+        if row.status not in ("queued", "blocked"):
+            raise ValueError(f"This message is already {row.status}, so it can't be changed")
+        body = after["body"]
+        fixed = (row.meta or {}).get("fixed_lines") or []
+        kept = {line.strip() for line in body.splitlines()}
+        if any(line not in kept for line in fixed):
+            raise ValueError(
+                'Keep the meeting times as they are: a reply such as "2" is matched to them. '
+                "To offer other times, reject this and write to the customer yourself"
+            )
+        row.subject, row.body = after.get("subject", row.subject), body
+        report = service.gate_for(session, row, config.gate_config())
+        if not report.passed:
+            raise ValueError(f"This message can't be sent: {explain(report.reasons)}")
+        row.gate_report, row.status = report.as_dict(), "queued"
+        session.flush()
 
     def send(
         session: Session,
@@ -331,7 +361,7 @@ def register(
                 slot_index=slot_index,
                 start=start.isoformat(),
                 end=end.isoformat(),
-                slot_label=_label(slot["start"]),
+                slot_label=_spoken(slot["start"]),
             )
             free = True
             if calendar is not None:
@@ -413,6 +443,8 @@ def register(
             send,
             "Send a queued message once; uncertain sends wait for reconcile",
             title="Send a message",
+            fixed=("message_id", "to"),
+            revise=revise,
         ),
         Tool(
             f"{CAP}.reconcile",

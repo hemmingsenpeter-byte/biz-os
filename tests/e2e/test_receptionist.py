@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from biz_cap_booking.rendering import render_offer
@@ -17,11 +18,13 @@ from biz_cap_comms.models import Outbox
 from biz_cap_intake.models import Enquiry, OptOut
 from biz_kernel import db
 from biz_kernel.api.app import create_app
+from biz_kernel.approvals import staged
 from biz_kernel.approvals.models import StagedOperation
 from biz_kernel.audit.log import AuditEntry
 from biz_kernel.contracts.ports import InboundMessage
 from biz_kernel.evidence.models import EvidenceEvent
 from biz_kernel.health.models import Alert
+from biz_kernel.localtime import long_time, span
 from biz_kernel.models_registry import import_all_models
 from biz_kernel.packets.bus import Packet
 from biz_kernel.records.models import Task
@@ -62,6 +65,7 @@ def _wait(pred, timeout: float = 30.0):  # type: ignore[no-untyped-def]
 class Live:
     def __init__(self, rt, app: str, approver: str) -> None:  # type: ignore[no-untyped-def]
         self.rt, self.app, self.approver = rt, app, approver
+        self.zone = {"demo": "UTC", "hive": "Pacific/Auckland"}[app]
         self.mail, self.phone, self.cal = (
             rt.ports["mail"],
             rt.ports["telephony"],
@@ -276,7 +280,7 @@ def test_email_triaged_routed_and_meeting_offered(live: Live) -> None:
     with db.session_scope() as s:
         rows = s.scalars(select(Outbox)).all()
         assert [r.status for r in rows] == ["sent"] and rows[0].to == "lead@example.com"
-        assert rows[0].body == render_offer(rows[0].meta["offered_slots"])["body"]
+        assert rows[0].body == render_offer(rows[0].meta["offered_slots"], live.zone)["body"]
     assert len(live.model.calls) == 1  # meeting dates never pass through a model
     assert len(live.packets("message.sent")) == 1
     assert live.cal.events == {}  # no slot is booked for someone who was only offered times
@@ -535,7 +539,7 @@ def test_shadow_inbox_classifies_and_drafts_without_dispatch(
         assert s.scalars(select(Enquiry.classified_as)).one() == "enquiry"
         draft = s.scalars(select(Outbox)).one()
         assert draft.to == "lead@example.com" and body not in draft.body and draft.status != "sent"
-        assert draft.body == render_offer(draft.meta["offered_slots"])["body"]
+        assert draft.body == render_offer(draft.meta["offered_slots"], live.zone)["body"]
         assert len(live.model.calls) == 1
         assert s.get(Task, run.task_id).status == "open"
         assert not s.scalars(select(StagedOperation)).all()
@@ -600,7 +604,7 @@ def test_untrusted_dates_and_tags_cannot_reach_the_offer(live: Live) -> None:
     operation = live.pending_op(run)
     with db.session_scope() as session:
         row = session.scalars(select(Outbox)).one()
-        canonical = render_offer(row.meta["offered_slots"])
+        canonical = render_offer(row.meta["offered_slots"], live.zone)
         assert row.body == operation.inputs["body"] == canonical["body"]
         assert "2099" not in row.body and "{{first_name}}" not in row.body
     assert len(live.model.calls) == 1
@@ -673,7 +677,7 @@ def test_reply_choosing_a_slot_books_it_once(live: Live) -> None:
     assert "Customer wrote (unverified): «" in op.reason and "unverified sender" in op.reason
     with db.session_scope() as s:
         slot = s.scalars(select(Outbox)).one().meta["offered_slots"][1]
-    assert datetime.fromisoformat(slot["start"]).strftime("%H:%M") in op.reason
+    assert long_time(datetime.fromisoformat(slot["start"]), live.zone) in op.reason
     decide(op.id, op.approver, approve=True, version=op.version)
     op2 = live.pending_op(run, after=op.id)  # booking.book is itself policy-gated
     assert op2.tool == "booking.book"
@@ -815,3 +819,125 @@ def test_an_enquiry_without_an_email_address_goes_to_the_owner(live: Live, chann
         if channel == "form":
             assert s.scalar(select(Enquiry.contact_name)) == "Aroha"
     assert live.mail.sent == [] and live.phone.sent == []
+
+
+def _edit(live: Live, op: StagedOperation, **changes: str) -> StagedOperation:
+    """The owner edits a waiting proposal, as the console does."""
+    with db.session_scope() as s:
+        staged.edit(
+            s,
+            op.id,
+            {**op.inputs, **changes},
+            by="owner@example.com",
+            reason="our own words",
+            severity="cosmetic",
+            version=op.version,
+            registry=live.rt.registry,
+        )
+    with db.session_scope() as s:
+        fresh = s.get(StagedOperation, op.id)
+        assert fresh is not None
+        s.expunge(fresh)
+        return fresh
+
+
+def test_an_edited_offer_is_sent_exactly_as_edited(live: Live) -> None:
+    run = _qualify_and_offer(live, "Can you quote for a small office?")
+    op = live.pending_op(run)
+    body = op.inputs["body"].replace("Thank you for getting in touch.", "Kia ora, thanks.")
+    edited = _edit(live, op, body=body, subject="Times to meet")
+    assert live.mail.sent == []  # saving an edit sends nothing
+    live.approve(edited)
+    assert live.finish(run)["status"] == "done"
+    (sent,) = live.mail.sent
+    assert sent.body == body and sent.subject.startswith("Times to meet [ref:")
+    assert live.packets("message.sent")[0].payload["body"] == body
+
+
+@pytest.mark.parametrize(
+    ("changes", "why"),
+    [
+        ({"to": "someone@example.net"}, "can't be changed here"),
+        ({"body": "See https://evil.example.net/"}, "link"),
+        ({"body": "We will be in touch."}, "Keep the meeting times"),
+        ({"message_id": str(uuid.uuid4())}, "can't be changed here"),
+    ],
+    ids=["recipient", "link", "times", "message"],
+)
+def test_an_edit_that_could_not_be_sent_is_refused_on_save(
+    live: Live, changes: dict[str, str], why: str
+) -> None:
+    run = _qualify_and_offer(live, "Can you quote for a small office?")
+    op = live.pending_op(run)
+    if "https" in changes.get("body", ""):
+        changes = {"body": f"{op.inputs['body']}\n{changes['body']}"}
+    with pytest.raises(staged.InvalidInputs, match=why):
+        _edit(live, op, **changes)
+    with db.session_scope() as s:
+        kept = s.get(StagedOperation, op.id)
+        row = s.scalars(select(Outbox)).one()
+        assert (kept.version, kept.inputs) == (op.version, op.inputs)
+        assert (row.body, row.status) == (op.inputs["body"], "queued")
+    live.approve(op)  # the original can still go
+    assert live.finish(run)["status"] == "done" and len(live.mail.sent) == 1
+
+
+def test_customers_and_the_owner_read_local_times(live: Live) -> None:
+    zone = live.zone
+    where = {"demo": "UTC", "hive": "Auckland time"}[live.app]
+    _msg_id, subject = _offer_sent(live)
+    offer = live.mail.sent[0].body
+    with db.session_scope() as s:
+        slot = s.scalars(select(Outbox)).one().meta["offered_slots"][1]
+    start = datetime.fromisoformat(slot["start"])
+    end = datetime.fromisoformat(slot["end"])
+    assert f"2. {span(start, end, zone)}" in offer and where in offer
+    assert "+00:00" not in offer and "T" + slot["start"][11:16] not in offer
+
+    live.model.script({"intent": "choose_slot", "slot_index": 1, "confidence": 0.95})
+    _reply(live, subject, "the second one please")
+    run = live.run_for("handle_reply", live.packets("reply.received")[0].id)
+    # The model is shown the same local times the customer was.
+    assert start.astimezone(ZoneInfo(zone)).strftime("%a %d %b %Y %H:%M") in str(
+        live.model.calls[-1]
+    )
+    op = live.pending_op(run)
+    assert long_time(start, zone) in op.reason
+    decide(op.id, op.approver, approve=True, version=op.version)
+    book = live.pending_op(run, after=op.id)
+    live.approve(book)
+    confirm = live.pending_op(run, after=book.id)
+    assert long_time(start, zone) in confirm.inputs["body"]
+    assert long_time(start, zone) in confirm.inputs["subject"]
+
+
+def test_the_confirmation_states_the_time_that_was_booked(live: Live) -> None:
+    """The owner may move the booking while approving it; the customer must read that time."""
+    zone = live.zone
+    _msg_id, subject = _offer_sent(live)
+    live.model.script({"intent": "choose_slot", "slot_index": 0, "confidence": 0.95})
+    _reply(live, subject, "the first one")
+    run = live.run_for("handle_reply", live.packets("reply.received")[0].id)
+    ask = live.pending_op(run)
+    decide(ask.id, ask.approver, approve=True, version=ask.version)
+    book = live.pending_op(run, after=ask.id)
+    with db.session_scope() as s:
+        other = s.scalars(select(Outbox)).one().meta["offered_slots"][2]
+    live.approve(_edit(live, book, start=other["start"], end=other["end"]))
+    confirm = live.pending_op(run, after=book.id)
+    assert long_time(datetime.fromisoformat(other["start"]), zone) in confirm.inputs["body"]
+
+
+@pytest.mark.parametrize("caller", ["anonymous", "Restricted", "", "+266696687", "+7378742833"])
+def test_a_withheld_number_is_never_offered_a_text(live: Live, caller: str) -> None:
+    got = live.webhook(**{"kind": "missed_call", "from": caller, "to": "+6495550000", "id": "CA-9"})
+    assert got.status_code == 200
+    (received,) = live.packets("enquiry.received")
+    assert received.payload["text_back"] == "withheld"
+    live.rt.tick()
+    time.sleep(1.0)
+    with db.session_scope() as s:
+        assert not s.scalars(select(StagedOperation)).all()
+        # No text to approve, and no "call back" task for a number nobody has.
+        assert not s.scalars(select(SopRun).where(SopRun.packet_id == received.id)).all()
+    assert live.phone.sent == []

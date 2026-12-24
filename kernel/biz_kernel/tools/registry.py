@@ -40,6 +40,9 @@ class Tool:
     wants_actor: bool = False  # fn also receives the verified caller as `actor=`
     cost_usd: float | Callable[[dict[str, Any]], float] = 0  # per-call price, maybe from args
     title: str = ""  # what the owner is asked to approve, in plain words ("Send a message")
+    # details(session, inputs) -> {label: value}: what the ids in a waiting call stand for, read
+    # from the records at the time of asking. Shown to the approver; never passed to the tool.
+    details: Callable[[Session, dict[str, Any]], dict[str, str]] | None = None
 
     def cost_for(self, args: dict[str, Any]) -> float:
         return float(self.cost_usd(args) if callable(self.cost_usd) else self.cost_usd)

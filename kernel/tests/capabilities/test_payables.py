@@ -353,3 +353,60 @@ def test_owner_bank_change_routes(session: Session, stack: Any, shadow: bool) ->
     assert client.post(f"{base}/apply").json()["status"] == "applied"
     assert client.post(f"{base}/apply").json()["replayed"] is True
     assert session.get(BankAccount, uuid.UUID(sup)) is not None
+
+
+def _details(reg: ToolRegistry, session: Session, tool: str, **inputs: Any) -> dict[str, str]:
+    details = reg.get(tool).details
+    assert details is not None
+    return details(session, inputs)
+
+
+def test_the_approver_of_a_bill_sees_who_and_how_much(session: Session, stack: Any) -> None:
+    reg, _ = stack
+    sup = _supplier(session)
+    _po(reg, session, sup)
+    bill = _bill(reg, session, sup, "1200.00")
+    shown = _details(reg, session, "payables.bill_post", bill_id=bill["bill_id"], amount=1200)
+    assert shown["Supplier"] == "Supplier Ltd" and shown["Purchase order"] == "PO-1"
+    assert shown["Their invoice"] == bill["number"]
+    assert shown["You will owe"].startswith(f"{bill['currency']} 1,200.00 including tax of")
+
+
+def test_the_approver_of_a_bank_change_sees_both_accounts(session: Session, stack: Any) -> None:
+    """Changing where money goes is the approval most worth reading, and it showed an id."""
+    reg, _ = stack
+    sup = _supplier(session)
+
+    def ask(account: str) -> dict[str, str]:
+        change = _call(
+            reg,
+            session,
+            "payables.bank_change_request",
+            supplier_party_id=sup,
+            account=account,
+            account_name="Supplier Ltd",
+            source="email from accounts@supplier.example",
+        )
+        return {"change_id": change["change_id"], "called_number": change["callback_phone"]}
+
+    first = ask("12-3456-7890123-00")
+    shown = _details(reg, session, "payables.bank_change_confirm", **first)
+    assert shown == {
+        "Supplier": "Supplier Ltd",
+        "New account": "Supplier Ltd, ***********2300",
+        "Current account": "None yet",
+        "How they asked": "email from accounts@supplier.example",
+        "Number on record": "+64 21 555 0100",
+    }
+    _call(
+        reg,
+        session,
+        "payables.bank_change_confirm",
+        **first,
+        verified_by="Owner",
+        idempotency_key="b-1",
+    )
+    second = _details(reg, session, "payables.bank_change_confirm", **ask("98-7654-3210987-00"))
+    assert second["Current account"].endswith("2300") and second["New account"].endswith("8700")
+    with pytest.raises(LookupError):
+        _details(reg, session, "payables.bank_change_confirm", change_id=str(uuid.uuid4()))

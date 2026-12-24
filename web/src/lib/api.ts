@@ -79,6 +79,7 @@ export type Approval = {
   links: Record<string, string>;
   title: string;
   task_title: string | null;
+  details: Record<string, string>;
 };
 export type Task = {
   id: string;

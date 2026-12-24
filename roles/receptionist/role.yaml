@@ -1,5 +1,5 @@
 role: receptionist
-version: 1.2.0
+version: 1.3.0
 requires: { kernel: ">=1.0,<2", capabilities: [intake, booking, comms] }
 mission: Answer every call, form and email quickly, route each enquiry to the right place, and offer meeting times.
 goals: [enquiry_response_minutes]
@@ -9,6 +9,9 @@ topics:
   - name: missed_call_text_back
     sop: sops/missed_call_text_back.yaml
     tools: [intake.create_enquiry, intake.text_back]
+  - name: missed_call_follow_up
+    sop: sops/missed_call_follow_up.yaml
+    tools: []
   - name: triage
     sop: sops/triage.yaml
     tools: [intake.read_enquiry, comms.classify_reply, intake.classify, intake.set_classification]

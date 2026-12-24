@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -251,6 +252,23 @@ def test_an_edit_the_tool_would_refuse_is_refused_on_save(client, session, title
     assert fine.status_code == 200 and fine.json()["inputs"]["idempotency_key"] == "k"
 
 
+def test_a_request_says_what_its_ids_stand_for(client, session, titled):
+    tools = client.app.state.registry.tools
+
+    def details(_session, inputs):
+        if inputs["to"] == "gone@example.com":
+            raise LookupError("no such record")
+        return {"Customer": "Ana Smith"}
+
+    assert client.get(f"/v1/approvals/{titled.id}").json()["details"] == {}
+    tools[titled.tool] = replace(tools[titled.tool], details=details)
+    assert client.get(f"/v1/approvals/{titled.id}").json()["details"] == {"Customer": "Ana Smith"}
+    titled.inputs = {**titled.inputs, "to": "gone@example.com"}
+    session.flush()
+    shown = client.get(f"/v1/approvals/{titled.id}").json()["details"]
+    assert shown == {"Warning": "The record this refers to could not be found."}
+
+
 def test_bad_limits_are_refused_not_a_server_error(client, session):
     _login(client, create_user(session, "limits@example.com", "owner", "O"))
     assert client.get("/v1/audit", params={"limit": -1}).status_code == 422
@@ -275,5 +293,15 @@ def test_every_tool_that_can_need_approval_has_a_plain_title(app):
     registry = ToolRegistry()
     for cap in manifest.capabilities:
         importlib.import_module(f"biz_cap_{cap}").register(registry, ports)
-    untitled = [t.name for t in registry.tools.values() if t.side_effect in GATED and not t.title]
-    assert untitled == []
+    gated = [t for t in registry.tools.values() if t.side_effect in GATED]
+    assert [t.name for t in gated if not t.title] == []
+    # A call that names its subject only by id must say what the id stands for.
+    spoken = {"to", "attendees", "body"}
+    unnamed = [
+        t.name
+        for t in gated
+        if t.details is None
+        and not spoken & t.schema["properties"].keys()
+        and any(name.endswith("_id") for name in t.schema.get("required", []))
+    ]
+    assert unnamed == []

@@ -108,6 +108,12 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
         )
         return service.view(doc, session.get(Render, doc.id), deduplicated=not created)
 
+    def signature_details(session: Session, inputs: dict[str, Any]) -> dict[str, str]:
+        doc = session.get(Document, uuid.UUID(str(inputs["document_id"])))
+        if doc is None:
+            raise LookupError("document not found")
+        return {"Document": f"{doc.title}, version {doc.version}"}
+
     def request_signature(
         session: Session,
         document_id: str,
@@ -203,6 +209,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             request_signature,
             "Ask the signers to sign a document, once per idempotency key",
             title="Ask for a signature",
+            details=signature_details,
         ),
     ):
         registry.register(tool)

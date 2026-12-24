@@ -272,6 +272,21 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
         )
         return _view(inv, url=ref.url)
 
+    def invoice_details(session: Session, inputs: dict[str, Any]) -> dict[str, str]:
+        inv = session.get(Invoice, uuid.UUID(str(inputs["invoice_id"])))
+        if inv is None:
+            raise LookupError("invoice not found")
+        client = session.get(Party, inv.party_id)
+        lines = [f"{ln.get('description', '')}".strip() for ln in inv.lines if isinstance(ln, dict)]
+        gross, tax = _money(inv.gross), _money(inv.tax)
+        out = {
+            "Client": client.name if client else "Not on record",
+            "Invoice": inv.reference,
+            "For": "\n".join(line for line in lines if line) or inv.stage or "",
+            "They will owe": f"{inv.currency} {gross:,} including tax of {tax:,}",
+        }
+        return {label: value for label, value in out.items() if value}
+
     def receivables(session: Session) -> dict[str, Any]:
         rows = session.scalars(select(Invoice).where(Invoice.status == "posted"))
         return {
@@ -361,6 +376,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             invoice_post,
             "Post a drafted invoice to the accounting system as a draft, once per key",
             title="Post an invoice",
+            details=invoice_details,
         ),
         Tool(
             "invoicing.receivables",

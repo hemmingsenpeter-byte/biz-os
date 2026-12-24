@@ -45,6 +45,7 @@ class ApprovalOut(BaseModel):
     # Additive: what is being asked, in plain words, and the work it is part of.
     title: str = ""
     task_title: str | None = None
+    details: dict[str, str] = Field(default_factory=dict)  # what the ids in `inputs` stand for
 
 
 class ApproveIn(BaseModel):
@@ -127,7 +128,13 @@ def card(
     """An approval as the owner sees it, linked to itself and to its run, task and job."""
     out = ApprovalOut.model_validate(op)
     if registry is not None and op.tool in registry.tools:
-        out.title = registry.get(op.tool).title
+        tool = registry.get(op.tool)
+        out.title = tool.title
+        if tool.details is not None:
+            try:
+                out.details = tool.details(session, dict(op.inputs))
+            except (LookupError, TypeError, ValueError):  # the record is gone, or never existed
+                out.details = {"Warning": "The record this refers to could not be found."}
     links = {"self": f"/v1/approvals/{op.id}"}
     run = _run_for(session, op)
     if run is not None:

@@ -214,6 +214,24 @@ def test_missed_call_text_back_exactly_once(live: Live) -> None:
     assert len(live.phone.sent) == 1 and len(live.packets("enquiry.received")) == 1
 
 
+def test_a_missed_call_that_gets_no_text_is_a_call_back_for_the_owner(live: Live) -> None:
+    """Someone who opted out of texts rang, and nothing told the owner."""
+    with db.session_scope() as s:
+        s.add(OptOut(address=CALLER, source="test"))
+    live.webhook(**{"kind": "missed_call", "from": CALLER, "to": "+6495550000", "id": "CA-7"})
+    live.rt.tick()
+    (received,) = live.packets("enquiry.received")
+    run = live.run_for("missed_call_follow_up", received.id)
+    assert live.finish(run)["status"] == "escalated"
+    with db.session_scope() as s:
+        task = s.get(Task, run.task_id)
+        assert (task.status, task.title) == ("open", f"Call back {CALLER}")
+        assert not s.get(SopRun, f"receptionist:missed_call_text_back:{received.id}")
+    (told,) = live.packets("escalation.raised")
+    assert "ring them back" in told.payload["reason"]
+    assert live.phone.sent == [] and live.model.calls == []
+
+
 def test_email_triaged_routed_and_meeting_offered(live: Live) -> None:
     live.model.script(
         {"category": "enquiry", "summary": "Wants a quote for an office", "confidence": 0.9},
@@ -465,8 +483,8 @@ def test_spam_and_opt_out_never_reach_the_model(live: Live) -> None:
     time.sleep(1.0)
     assert live.phone.sent == [] and live.model.calls == []
     with db.session_scope() as s:
-        runs = s.scalars(select(SopRun).where(SopRun.packet_id == calls[0].id)).all()
-        assert runs == []
+        runs = s.scalars(select(SopRun.sop).where(SopRun.packet_id == calls[0].id)).all()
+        assert runs == ["missed_call_follow_up"]  # the owner rings them; nothing is texted
 
 
 def _qualify_and_offer(live: Live, body: str, opt_out: bool = False) -> SopRun:

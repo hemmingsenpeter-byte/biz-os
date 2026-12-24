@@ -253,3 +253,23 @@ def test_reminder_without_a_contact_email_escalates(session: Session, stack: Any
     session.query(Person).update({"email": None})
     out = _call(reg, session, "invoicing.reminder_draft", invoice_id=inv["invoice_id"], reminder=1)
     assert out["signals"] == ["no_contact_email"] and "to" not in out
+
+
+def test_the_approver_of_an_invoice_sees_who_and_how_much(session: Session, stack: Any) -> None:
+    reg, _ = stack
+    job = _job(session)
+    _stages(reg, session, job)
+    inv = _call(
+        reg,
+        session,
+        "invoicing.milestone_invoice",
+        job_id=job,
+        milestone_id=str(uuid.uuid4()),
+        name="Deposit",
+    )
+    details = reg.get("invoicing.invoice_post").details
+    assert details is not None
+    shown = details(session, {"invoice_id": inv["invoice_id"], "amount": 3000})
+    assert shown["Client"] == "Client Co" and shown["Invoice"] == inv["reference"]
+    assert "Deposit" in shown["For"]
+    assert shown["They will owe"].startswith("NZD 3,")

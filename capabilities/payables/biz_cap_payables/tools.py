@@ -68,6 +68,11 @@ def _digits(phone: str | None) -> str:
     return re.sub(r"\D", "", phone or "")
 
 
+def _party_name(session: Session, party_id: uuid.UUID) -> str:
+    party = session.get(Party, party_id)
+    return party.name if party else "Not on record"
+
+
 def _mask(account: str) -> str:
     return "*" * max(len(account) - 4, 0) + account[-4:]
 
@@ -329,6 +334,35 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
         )
         return {"change_id": change_id, "status": "applied", "account": _mask(change.account)}
 
+    def bill_details(session: Session, inputs: dict[str, Any]) -> dict[str, str]:
+        bill = session.get(Bill, uuid.UUID(str(inputs["bill_id"])))
+        if bill is None:
+            raise LookupError("bill not found")
+        gross, tax = _dec(bill.gross, "gross"), _dec(bill.tax or 0, "tax")
+        out = {
+            "Supplier": _party_name(session, bill.supplier_party_id),
+            "Their invoice": bill.number,
+            "Purchase order": bill.po_number or "None",
+            "You will owe": f"{bill.currency} {gross:,} including tax of {tax:,}",
+        }
+        if bill.due:
+            out["Due"] = f"{bill.due.day} {bill.due:%B %Y}"
+        return out
+
+    def bank_change_details(session: Session, inputs: dict[str, Any]) -> dict[str, str]:
+        """Who, which account, and what it replaces. Accounts stay masked, as everywhere."""
+        change = session.get(BankChange, uuid.UUID(str(inputs["change_id"])))
+        if change is None:
+            raise LookupError("bank change not found")
+        now = session.get(BankAccount, change.supplier_party_id)
+        return {
+            "Supplier": _party_name(session, change.supplier_party_id),
+            "New account": f"{change.account_name}, {_mask(change.account)}",
+            "Current account": f"{now.account_name}, {_mask(now.account)}" if now else "None yet",
+            "How they asked": change.source or "Not recorded",
+            "Number on record": change.callback_phone or "None, so this can't go ahead",
+        }
+
     def prepare_run(session: Session, currency: str) -> dict[str, Any]:
         bills = list(
             session.scalars(
@@ -441,6 +475,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             bill_post,
             "Post a matched bill to accounting as a draft, once per key; the amount must match",
             title="Post a supplier bill",
+            details=bill_details,
         ),
         Tool(
             "payables.bank_change_request",
@@ -469,6 +504,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             bank_change_confirm,
             "Apply a bank change after a call-back to the supplier's number on record",
             title="Change a supplier's bank details",
+            details=bank_change_details,
         ),
         Tool(
             "payables.due",

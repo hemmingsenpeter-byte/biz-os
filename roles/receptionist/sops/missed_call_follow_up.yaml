@@ -1,0 +1,19 @@
+# A missed call that gets no text-back still needs someone to ring them.
+name: missed_call_follow_up
+trigger: enquiry.received
+when: "{{packet.payload.channel}}/{{packet.payload.text_back}} == phone/no"
+goal_key: enquiry_response_minutes
+task: { kind: call_back, title: "Call back {{packet.payload.contact}}" }
+steps:
+  - id: tell_owner
+    kind: publish
+    packet: escalation.raised
+    summary: "Call back {{packet.payload.contact}}"
+    payload:
+      subject: "Missed call from {{packet.payload.contact}}"
+      reason: "No text was offered, because they have asked not to get texts or already had one in the last day. Please ring them back."
+      raised_by: receptionist
+      packet_id: "{{packet.id}}"
+  - id: await_owner
+    kind: stop
+    status: escalated

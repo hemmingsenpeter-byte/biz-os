@@ -52,6 +52,22 @@ type Edit = {
   severity: Severity;
 };
 
+// What the ids in the request stand for, read from our own records.
+function Details({ details }: { details: Record<string, string> }) {
+  const entries = Object.entries(details);
+  if (!entries.length) return null;
+  return (
+    <dl className="input-list">
+      {entries.map(([label, value]) => (
+        <div key={label} className="input-field">
+          <dt>{label}</dt>
+          <dd className="message-text">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function InputFields({ entries }: { entries: [string, unknown][] }) {
   return (
     <dl className="input-list">
@@ -543,6 +559,7 @@ export default function ApprovalPage({
                       <RefreshCw size={17} />
                     </button>
                   </div>
+                  <Details details={request.details} />
                   {editing ? (
                     <EditForm
                       key={request.id}
@@ -563,7 +580,7 @@ export default function ApprovalPage({
                     />
                   ) : shown.length ? (
                     <InputFields entries={shown} />
-                  ) : (
+                  ) : Object.keys(request.details).length ? null : (
                     <p className="review-question message-text">
                       {whyAsked(request.reason)}
                     </p>

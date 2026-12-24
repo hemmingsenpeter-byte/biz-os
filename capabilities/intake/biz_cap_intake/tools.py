@@ -211,6 +211,9 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
         )
         return {**out, "channel": "sms", "subject": subject}
 
+    def text_back_details(session: Session, inputs: dict[str, Any]) -> dict[str, str]:
+        return {"Message": config.text_back_template()}
+
     idem: dict[str, Any] = {"idempotency_key": _STR}
     tools = [
         Tool(
@@ -265,6 +268,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             text_back,
             "Send the fixed templated text-back SMS",
             title="Text back a missed call",
+            details=text_back_details,
         ),
         Tool(
             f"{CAP}.reply",

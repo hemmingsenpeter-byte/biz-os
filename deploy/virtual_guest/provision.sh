@@ -119,8 +119,10 @@ for line in Path("/etc/biz-os/virtual.env").read_text().splitlines():
         break
 PY
 )
-runuser -u postgres -- "$postgres_root/bin/psql" -h /run/biz-postgres \
-    -v ON_ERROR_STOP=1 -v biz_password="$password" -d postgres <<'SQL'
+# Through the environment, not an argument: every user can read another's command line.
+BIZ_DB_PASSWORD=$password runuser -u postgres -- "$postgres_root/bin/psql" -h /run/biz-postgres \
+    -v ON_ERROR_STOP=1 -d postgres <<'SQL'
+\getenv biz_password BIZ_DB_PASSWORD
 SELECT 'CREATE ROLE biz LOGIN CREATEDB' WHERE NOT EXISTS (
     SELECT FROM pg_roles WHERE rolname = 'biz'
 )\gexec

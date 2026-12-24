@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
+import hmac
 import json
+import os
 import subprocess
 import sys
 from collections import deque
@@ -452,6 +455,7 @@ def test_source_entries_omit_secrets_and_caches_but_keep_templates(tmp_path):
         ".env",
         ".env.local",
         "hive/.env.production",
+        "hive/.envrc",
         "hive/__pycache__/cached.pyc",
         "hive/.git/config",
         "hive/node_modules/dependency",
@@ -467,6 +471,71 @@ def test_source_entries_omit_secrets_and_caches_but_keep_templates(tmp_path):
     }
     assert "hive/.env.example" in included and "hive/composition.yaml" in included
     assert not any(
-        path.endswith((".env", ".env.local", ".env.production", ".pyc", "dependency", "config"))
+        path.endswith(
+            (".env", ".env.local", ".env.production", ".envrc", ".pyc", "dependency", "config")
+        )
         for path in included
     )
+
+
+def _scram_matches(stored: str, password: str) -> bool:
+    """Whether a Postgres SCRAM verifier was made from this password."""
+    iterations, salt = stored.split("$")[1].split(":")
+    stored_key = stored.split("$")[2].split(":")[0]
+    salted = hashlib.pbkdf2_hmac(
+        "sha256", password.encode(), base64.b64decode(salt), int(iterations)
+    )
+    client = hmac.digest(salted, b"Client Key", "sha256")
+    return base64.b64encode(hashlib.sha256(client).digest()).decode() == stored_key
+
+
+def test_the_database_password_never_reaches_a_command_line(tmp_path):
+    """Runs the provisioner's own SQL against a real Postgres."""
+    import pgserver
+
+    script = (Path(vm.__file__).parent / "virtual_guest/provision.sh").read_text()
+    assert "-v biz_password" not in script
+    sql = script.split("<<'SQL'\n", 1)[1].split("\nSQL\n", 1)[0]
+    password = "synthetic-password-1"
+    server = pgserver.get_server(tmp_path / "pg", cleanup_mode="delete")
+    try:
+        psql = Path(pgserver.__file__).parent / "pginstall/bin/psql"
+        for _ in range(2):  # provisioning again is safe
+            subprocess.run(
+                [str(psql), "-v", "ON_ERROR_STOP=1", server.get_uri("postgres")],
+                input=sql,
+                text=True,
+                check=True,
+                capture_output=True,
+                env={**os.environ, "BIZ_DB_PASSWORD": password},
+            )
+        stored = server.psql("SELECT 'got=' || rolpassword FROM pg_authid WHERE rolname='biz';")
+        verifier = next(word for word in stored.split() if word.startswith("got="))[4:]
+        assert _scram_matches(verifier, password) and not _scram_matches(verifier, "other")
+        assert "biz_dbos" in server.psql("SELECT datname FROM pg_database;")
+    finally:
+        server.cleanup()
+
+
+def test_the_bundle_manifest_names_no_folder_on_the_build_machine(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "home/someone/biz-os"
+    python = source / "python"
+    for path in (
+        "uv.lock",
+        ".venv/pyvenv.cfg",
+        "python/bin/python3.12",
+        "node",
+        "web/.next/standalone/server.js",
+        "web/.next/BUILD_ID",
+        ".venv/lib/python3.12/site-packages/pgserver/pginstall/bin/postgres",
+        "python/lib/python3.12/os.py",
+    ):
+        target = source / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("synthetic")
+    monkeypatch.setattr(stage_bundle, "source_commit", lambda _: "0" * 40)
+    monkeypatch.setattr(stage_bundle, "build_plan", lambda *_: [])
+    arguments = ["stage_bundle", "--source", source, "--python-root", python, "--node"]
+    monkeypatch.setattr(sys, "argv", [*map(str, arguments), str(source / "node"), "--dry-run"])
+    assert stage_bundle.main() == 0
+    assert "someone" not in capsys.readouterr().out

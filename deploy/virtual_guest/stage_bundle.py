@@ -64,7 +64,7 @@ def entries(root: Path, excluded: set[str] | None = None) -> Iterator[Path]:
         for child in sorted(root.iterdir()):
             if (
                 child.name in excluded
-                or child.name == ".env"
+                or child.name in {".env", ".envrc"}
                 or (child.name.startswith(".env.") and not child.name.endswith(".example"))
             ):
                 continue
@@ -250,9 +250,6 @@ def main() -> int:
     manifest = {
         "format": 1,
         "source_commit": source_commit(source),
-        "source_root": str(source),
-        "venv_root": str(venv),
-        "python_root": str(python_root),
         "uv_lock_sha256": digest(source / "uv.lock"),
         "venv_lock_sha256": digest(venv_lock),
         "python_sha256": digest(python_root / "bin/python3.12"),

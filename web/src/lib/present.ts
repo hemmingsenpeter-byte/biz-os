@@ -85,6 +85,12 @@ export function fieldValue(key: string, value: unknown): string {
 export function whyAsked(reason: string): string {
   if (/^autonomy level [12] requires approval$/.test(reason))
     return "You approve every one of these.";
+  if (reason === "no money limit configured")
+    return "No money limit is set, so you approve every payment and invoice.";
+  if (reason === "money action without an amount")
+    return "This affects where money goes, so you always decide.";
+  const over = /^amount (\S+) is over the limit (\S+)$/.exec(reason);
+  if (over) return `${over[1]} is over your limit of ${over[2]}.`;
   return reason || "No additional reason supplied.";
 }
 
@@ -95,6 +101,8 @@ export const preview = (request: Approval): string => {
     (part): part is string => typeof part === "string" && part !== "",
   );
   if (text.length) return text.join(" · ");
+  const facts = Object.values(request.details);
+  if (facts.length) return facts.slice(0, 2).join(" · ");
   return /^autonomy level/.test(request.reason) ? "" : request.reason;
 };
 

@@ -3,6 +3,8 @@
 from biz_kernel.health.models import Alert, Schedule
 from biz_kernel.health.pollers import Poller, label_of
 from biz_kernel.health.service import (
+    BACKUP,
+    BACKUP_EVERY,
     RECOVERED,
     Alerter,
     check_missed,
@@ -18,6 +20,8 @@ from biz_kernel.health.service import (
 )
 
 __all__ = [
+    "BACKUP",
+    "BACKUP_EVERY",
     "RECOVERED",
     "Alert",
     "Alerter",

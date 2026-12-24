@@ -8,7 +8,7 @@
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>/Users/CHANGE_ME/biz-os/deploy/backups/backup.sh</string>
+    <string>/Users/CHANGE_ME/biz-os/deploy/backups/nightly.sh</string>
   </array>
   <key>StartCalendarInterval</key>
   <dict>

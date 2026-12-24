@@ -314,6 +314,23 @@ def owner_invite_cmd(
         typer.echo(invite["invite_url"])
 
 
+@app.command("backup-report")
+def backup_report_cmd(
+    ok: Annotated[bool, typer.Option("--ok/--failed", help="How the backup went.")],
+    url: Annotated[str | None, typer.Option("--url", envvar="BIZ_DATABASE_URL")] = None,
+) -> None:
+    """Record last night's backup, so the console can say when one failed or was missed."""
+    from biz_kernel import db
+    from biz_kernel.health import BACKUP, BACKUP_EVERY, register_schedule, report_run
+
+    db.configure(url or db.database_url())
+    now = db.utcnow()
+    with db.session_scope() as s:
+        register_schedule(s, BACKUP, BACKUP_EVERY, now)
+        report_run(s, BACKUP, ok, now)
+    typer.echo(f"backup recorded: {'ok' if ok else 'failed'}")
+
+
 @app.command("metrics")
 def metrics_cmd(
     app_dir: Path,

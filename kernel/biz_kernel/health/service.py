@@ -12,6 +12,7 @@ from biz_kernel.health.models import Alert, Schedule
 
 RECOVERED = "system"  # cleared_by when the condition passed on its own
 MISSED, FAILED = "schedule.missed", "schedule.failed"
+BACKUP, BACKUP_EVERY = "backup", timedelta(days=1)  # reported by `biz backup-report`
 
 
 class Alerter(Protocol):

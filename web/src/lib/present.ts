@@ -161,6 +161,14 @@ const roleOf = (alert: Alert) =>
   readable(alert.subject.replace(/^heartbeat:/, "").split(/[@:]/)[0]);
 
 export function describeAlert(alert: Alert): { title: string; hint: string } {
+  if (alert.subject.startsWith("backup@"))
+    return {
+      title:
+        alert.kind === "schedule.failed"
+          ? "The last backup failed"
+          : "The nightly backup has not run",
+      hint: "Your data is not being backed up. Look at backup.err on the computer it runs on. This clears itself after the next good backup.",
+    };
   switch (alert.kind) {
     case "sop.failed":
       return {

@@ -408,9 +408,14 @@ databases, or a separate document store requires a different recovery procedure.
    weekly, 12 monthly by default, with at least one per host/path group). Disk space
    reclamation via `restic prune` is separate repository maintenance.
 
-The launchd plist is a scheduling template. Use it only when the maintenance window
-also quiesces and restarts the writers and someone monitors the job. If a power
-failure leaves private staging or a lock behind, confirm that neither command is
+For the scheduled job, install the launchd plist. It runs `deploy/backups/nightly.sh`,
+which stops the worker, API and DocuSeal, runs `backup.sh`, starts whichever of them
+were running again even if the backup fails, and records the result with
+`biz backup-report`. The console's **Health** page then shows a backup that failed, or
+one that has not run for a day. Run `nightly.sh` once by hand after installing it:
+the first report is what starts the watch. Email that arrives during the few minutes
+the writers are stopped is collected afterwards; phone and web form webhooks are refused,
+so schedule it for a quiet hour. If a power failure leaves private staging or a lock behind, confirm that neither command is
 running and remove the stale staging directory and lock before retrying.
 
 ### Recover on a clean replacement

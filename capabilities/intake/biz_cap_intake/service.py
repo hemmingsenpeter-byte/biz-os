@@ -27,6 +27,7 @@ STOP_STARTS = ("stop", "stopall", "unsubscribe", "optout", "opt out", "remove me
 MAX_OPT_OUT_WORDS = 4
 TEXT_BACK_WINDOW = timedelta(hours=24)
 MAX_SENDER, MAX_PROVIDER_ID, MAX_SUBJECT, MAX_BODY = 320, 200, 500, 20000
+MAX_NAME = 200
 _AUTO_SUBJECT = re.compile(
     r"^\s*(automatic reply|auto[- ]?reply|auto:|out of office|undeliverable|"
     r"delivery status notification|mail delivery failed|returned mail)",
@@ -40,6 +41,16 @@ _SPAM = re.compile(
     re.IGNORECASE,
 )
 _LINK = re.compile(r"https?://", re.IGNORECASE)
+
+
+def clean_text(text: str) -> str:
+    """Drop what Postgres text cannot hold (NUL, lone surrogates): the message still arrives."""
+    return text.replace("\x00", "").encode("utf-8", "ignore").decode("utf-8")
+
+
+def reply_by(address: str) -> str:
+    """How this contact can be answered: `mail`, or `phone` when they left only a number."""
+    return "mail" if "@" in address else "phone"
 
 
 @dataclass
@@ -194,13 +205,19 @@ def receive(
     body: str = "",
     provider_id: str | None = None,
     registry: ToolRegistry | None = None,
+    name: str = "",
+    phone: str = "",
 ) -> Received:
     """Store the enquiry (once per provider id) and publish enquiry.received (once).
 
-    An SMS that is an opt-out keyword records the opt-out and publishes nothing.
+    `name` and `phone` are what a form gave besides the address we answer to. They are kept
+    as claims for the owner, like the address itself. An SMS that is an opt-out keyword
+    records the opt-out and publishes nothing.
     """
-    sender = normalize_address(sender)[:MAX_SENDER]
-    subject, body = subject[:MAX_SUBJECT], body[:MAX_BODY]
+    sender = normalize_address(clean_text(sender))[:MAX_SENDER]
+    subject, body = clean_text(subject)[:MAX_SUBJECT], clean_text(body)[:MAX_BODY]
+    name = " ".join(clean_text(name).split())[:MAX_NAME]
+    phone = normalize_address(clean_text(phone))[:MAX_SENDER] if phone.strip() else ""
     provider_id = provider_id[:MAX_PROVIDER_ID] if provider_id else None
     enquiry = None
     if provider_id:
@@ -216,7 +233,8 @@ def receive(
             body=body,
             provider_id=provider_id,
             claimed_email=sender if "@" in sender else None,
-            claimed_phone=None if "@" in sender else sender,
+            claimed_phone=(phone or None) if "@" in sender else sender,
+            contact_name=name or None,
             verified=False,
         )
         session.add(enquiry)

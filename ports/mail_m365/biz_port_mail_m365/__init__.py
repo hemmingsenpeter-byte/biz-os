@@ -31,6 +31,7 @@ from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from .auth_results import trusted_auth  # noqa: E402
+from .html_text import html_to_text  # noqa: E402
 from .models import M365Send  # noqa: E402
 
 __all__ = ["IDEMPOTENCY_HEADER", "M365Mail", "MemoryLedger", "SendLedger", "SqlLedger", "create"]
@@ -145,8 +146,9 @@ def _graph_dt(value: datetime) -> dict[str, str]:
     return {"dateTime": value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": "UTC"}
 
 
-def _strip_html(text: str) -> str:
-    return re.sub(r"<[^>]+>", "", text)
+def _address(entry: Any) -> str:
+    """The address of a Graph recipient, or "" (a group or undisclosed recipient has none)."""
+    return ((entry or {}).get("emailAddress") or {}).get("address") or ""
 
 
 class M365Mail:
@@ -299,21 +301,23 @@ class M365Mail:
             "&$select=id,subject,body,from,toRecipients,receivedDateTime,conversationId,"
             "internetMessageHeaders"
         )
+        # Graph turns HTML mail into text itself when asked; the converter covers the rest.
+        prefer = {"Prefer": 'outlook.body-content-type="text"'}
         out: list[InboundMessage] = []
         while url:
-            resp = await self._request("GET", url)
+            resp = await self._request("GET", url, headers=prefer)
             resp.raise_for_status()
             data = resp.json()
             for m in data.get("value", []):
                 body = m.get("body") or {}
-                text = body.get("content", "")
-                if body.get("contentType") == "html":
-                    text = _strip_html(text)
+                text = body.get("content") or ""
+                if str(body.get("contentType", "")).lower() == "html":
+                    text = html_to_text(text)
                 out.append(
                     InboundMessage(
                         provider_id=m["id"],
-                        sender=((m.get("from") or {}).get("emailAddress") or {}).get("address", ""),
-                        to=[r["emailAddress"]["address"] for r in m.get("toRecipients", [])],
+                        sender=_address(m.get("from")),
+                        to=[a for r in m.get("toRecipients") or [] if (a := _address(r))],
                         subject=m.get("subject") or "",
                         body=text,
                         received_at=_parse_graph_dt(m["receivedDateTime"]),

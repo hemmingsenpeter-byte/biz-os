@@ -54,6 +54,22 @@ steps:
       summary: "{{steps.route.output.summary}}"
       source: "{{steps.route.output.channel}}"
       enquiry_id: "{{steps.route.output.enquiry_id}}"
+      reply_by: "{{steps.route.output.reply_by}}"
+  # Someone who left only a phone number can't be emailed meeting times: the owner rings them.
+  - id: call_back
+    kind: publish
+    when: "{{steps.route.output.category}}/{{steps.route.output.reply_by}} == enquiry/phone"
+    packet: escalation.raised
+    summary: "Call back: {{steps.route.output.summary}}"
+    payload:
+      subject: "New enquiry from {{steps.route.output.contact}}: {{steps.route.output.summary}}"
+      reason: "They gave no email address, so no meeting times were offered. Please call or text them back."
+      raised_by: receptionist
+      packet_id: "{{packet.id}}"
+  - id: await_call_back
+    kind: stop
+    when: "{{steps.route.output.category}}/{{steps.route.output.reply_by}} == enquiry/phone"
+    status: escalated
   - id: service_request
     kind: publish
     when: "{{steps.route.output.category}} == service_request"

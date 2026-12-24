@@ -1,5 +1,5 @@
 role: receptionist
-version: 1.1.0
+version: 1.2.0
 requires: { kernel: ">=1.0,<2", capabilities: [intake, booking, comms] }
 mission: Answer every call, form and email quickly, route each enquiry to the right place, and offer meeting times.
 goals: [enquiry_response_minutes]

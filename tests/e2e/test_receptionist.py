@@ -734,3 +734,36 @@ def test_opt_out_reply_suppresses_without_a_model_call(live: Live) -> None:
     assert live.cal.events == {} and live.packets("escalation.raised") == []
     handled = live.packets("reply.handled")
     assert len(handled) == 1 and handled[0].payload["outcome"] == "opt_out"
+
+
+@pytest.mark.parametrize("channel", ["form", "sms"])
+def test_an_enquiry_without_an_email_address_goes_to_the_owner(live: Live, channel: str) -> None:
+    """Before: a phone-only form failed on the send gate, and an SMS enquiry went nowhere."""
+    live.model.script(
+        {"category": "enquiry", "summary": "Shop fit-out, wants a call", "confidence": 0.9}
+    )
+    if channel == "form":
+        form = {"name": "Aroha", "phone": "021 555 0199", "message": "Please ring me"}
+        assert live.client.post("/webhooks/form", json=form).status_code == 202
+    else:
+        live.webhook(
+            kind="inbound_sms", **{"from": CALLER}, to="+6495550000", body="Need a quote", id="S-9"
+        )
+    live.rt.tick()
+    (received,) = live.packets("enquiry.received")
+    run = live.run_for("triage", received.id)
+    assert live.finish(run)["status"] == "escalated"
+    (escalation,) = live.packets("escalation.raised")
+    assert "call or text them back" in escalation.payload["reason"]
+    assert received.payload["contact"] in escalation.payload["subject"]
+    (qualified,) = live.packets("opportunity.qualified")  # other roles still hear of it
+    live.rt.tick()
+    with db.session_scope() as s:
+        assert s.get(SopRun, f"receptionist:book_meeting:{qualified.id}") is None
+        task = s.get(Task, run.task_id)
+        assert task.status == "open"  # it is the owner's now
+        assert s.scalars(select(Alert).where(Alert.kind == "sop.failed")).all() == []
+        assert s.scalars(select(Outbox)).all() == []
+        if channel == "form":
+            assert s.scalar(select(Enquiry.contact_name)) == "Aroha"
+    assert live.mail.sent == [] and live.phone.sent == []

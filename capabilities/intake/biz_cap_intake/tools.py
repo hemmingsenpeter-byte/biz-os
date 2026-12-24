@@ -95,6 +95,9 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             "body": row.body,
             "party_id": str(row.party_id or ""),
             "category": row.classified_as,
+            "name": row.contact_name or "",
+            "phone": row.claimed_phone or "",
+            "reply_by": service.reply_by(row.sender),
             "verified": bool(row.verified),
             "contact_status": "verified contact" if row.verified else "unverified contact",
         }
@@ -137,6 +140,7 @@ def register(registry: ToolRegistry, ports: dict[str, Any]) -> None:
             "summary": summary,
             "channel": row.channel,
             "contact": row.sender,
+            "reply_by": service.reply_by(row.sender),
             "subject": row.subject,
             "body": row.body,
             "party_id": party_id or "",

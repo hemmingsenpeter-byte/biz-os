@@ -22,6 +22,7 @@ class Enquiry(Base):
     party_id: Mapped[uuid.UUID | None]
     claimed_email: Mapped[str | None] = mapped_column(String(320))  # rung 0: unverified
     claimed_phone: Mapped[str | None] = mapped_column(String(320))
+    contact_name: Mapped[str | None] = mapped_column(String(200))  # as given, also unverified
     verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     classified_as: Mapped[str | None] = mapped_column(String(30))
     reason: Mapped[str | None] = mapped_column(String(60))

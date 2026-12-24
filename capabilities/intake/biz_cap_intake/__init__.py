@@ -11,7 +11,23 @@ from biz_cap_intake import config
 from biz_cap_intake.models import Cursor, Enquiry, OptOut, SentText
 from biz_cap_intake.tools import register
 
-__all__ = ["Cursor", "Enquiry", "OptOut", "SentText", "pollers", "register", "routes"]
+__all__ = [
+    "Cursor",
+    "Enquiry",
+    "OptOut",
+    "SentText",
+    "owner_routes",
+    "pollers",
+    "register",
+    "routes",
+]
+
+
+def owner_routes(rt: Any) -> Any:
+    """Hook: signed-in reads, mounted under /v1 (never the public /webhooks)."""
+    from biz_cap_intake.web import build_owner_router
+
+    return build_owner_router(rt)
 
 
 def routes(rt: Any) -> Any:

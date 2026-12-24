@@ -10,20 +10,23 @@ import logging
 import os
 import re
 import time
+import uuid
 from collections import deque
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from biz_kernel import db
-from biz_kernel.auth.deps import DbSession
+from biz_kernel.auth.deps import CurrentUser, DbSession
 from biz_kernel.contracts.ports import SenderAuth
+from biz_kernel.health import RECOVERED, clear_subject, raise_alert
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from biz_cap_intake import config, service
-from biz_cap_intake.models import Cursor
+from biz_cap_intake.models import Cursor, Enquiry
 
 log = logging.getLogger(__name__)
+SKIPPED = "intake.mail_skipped"
 
 
 class FormIn(BaseModel):
@@ -136,9 +139,8 @@ def build_router(rt: Any, limiter: RateLimiter | None = None) -> APIRouter:
 
     @router.post("/telephony")
     async def telephony_webhook(request: Request, session: DbSession) -> dict[str, Any]:
-        data = await _payload(request)
         try:
-            event = telephony.parse_webhook(data)
+            event = telephony.parse_webhook(await _payload(request))
         except Exception as exc:  # bad signature or malformed: say nothing about which
             log.warning("telephony webhook rejected: %s", type(exc).__name__)
             raise HTTPException(403, "rejected") from exc
@@ -179,6 +181,8 @@ def build_router(rt: Any, limiter: RateLimiter | None = None) -> APIRouter:
             body=body.message,
             provider_id=f"form:{digest}",
             registry=getattr(rt, "registry", None),
+            name=body.name,
+            phone=body.phone,
         )
         return {"status": "accepted", "enquiry_id": str(got.enquiry.id)}
 
@@ -225,8 +229,8 @@ def sender_verified(m: Any) -> bool:
 def receive_reply(session: Any, rt: Any, m: Any, thread: dict[str, Any]) -> Any:
     """Publish reply.received once per provider message id."""
     sender = service.normalize_address(str(m.sender or ""))[: service.MAX_SENDER]
-    subject = str(m.subject or "")[: service.MAX_SUBJECT]
-    body = str(m.body or "")[: service.MAX_BODY]
+    subject = service.clean_text(str(m.subject or ""))[: service.MAX_SUBJECT]
+    body = service.clean_text(str(m.body or ""))[: service.MAX_BODY]
     payload: dict[str, Any] = {
         "channel": "mail",
         "sender": sender,
@@ -248,6 +252,21 @@ def receive_reply(session: Any, rt: Any, m: Any, thread: dict[str, Any]) -> Any:
         payload=payload,
         idempotency_key=f"reply.received:{str(m.provider_id)[: service.MAX_PROVIDER_ID]}",
     )
+
+
+def _skip_key(m: Any) -> str:
+    return str(m.provider_id)[: service.MAX_PROVIDER_ID]
+
+
+def _alert_skipped(session: Any, m: Any, exc: Exception) -> None:
+    """Once newer mail is stored the cursor passes a skipped message, so a person must look."""
+    who = service.clean_text(str(m.sender or "an unknown sender"))[:120]
+    what = service.clean_text(str(m.subject or "no subject"))[:120]
+    message = (
+        f"An email from {who} ({what}) could not be stored, so no role has seen it. "
+        f"Open it in the mailbox. {type(exc).__name__}"
+    )
+    raise_alert(session, SKIPPED, _skip_key(m), message, db.utcnow())
 
 
 def poll_mail(rt: Any) -> int:
@@ -288,10 +307,13 @@ def poll_mail(rt: Any) -> int:
                         provider_id=str(m.provider_id)[: service.MAX_PROVIDER_ID],
                         registry=getattr(rt, "registry", None),
                     )
-            except Exception:
+            except Exception as exc:
                 log.exception("mail message %r skipped", str(m.provider_id)[:80])
+                _alert_skipped(s, m, exc)
                 continue
-            new += 0 if got.duplicate else 1
+            if not got.duplicate:
+                new += 1
+                clear_subject(s, SKIPPED, _skip_key(m), RECOVERED, db.utcnow())
             at = m.received_at if m.received_at.tzinfo else m.received_at.replace(tzinfo=UTC)
             latest = max(latest, at)
         cur = s.get(Cursor, "mail")
@@ -300,3 +322,41 @@ def poll_mail(rt: Any) -> int:
         elif latest > cur.value:
             cur.value = latest
     return new
+
+
+class EnquiryOut(BaseModel):
+    """What someone sent us, as stored. Every field is their claim: untrusted and unverified."""
+
+    id: uuid.UUID
+    channel: str
+    contact: str
+    name: str
+    phone: str
+    subject: str
+    body: str
+    verified: bool
+    received_at: datetime
+
+
+def build_owner_router(rt: Any) -> APIRouter:
+    """Signed-in reads, mounted under /v1: the owner sees what a customer wrote."""
+    router = APIRouter(prefix="/intake", tags=["intake"])
+
+    @router.get("/enquiries/{enquiry_id}", response_model=EnquiryOut)
+    def enquiry(enquiry_id: uuid.UUID, _: CurrentUser, session: DbSession) -> EnquiryOut:
+        row = session.get(Enquiry, enquiry_id)
+        if row is None:
+            raise HTTPException(404, "no such enquiry")
+        return EnquiryOut(
+            id=row.id,
+            channel=row.channel,
+            contact=row.sender,
+            name=row.contact_name or "",
+            phone=row.claimed_phone or "",
+            subject=row.subject,
+            body=row.body,
+            verified=bool(row.verified),
+            received_at=row.received_at,
+        )
+
+    return router

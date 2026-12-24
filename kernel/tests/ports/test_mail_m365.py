@@ -256,3 +256,76 @@ async def test_crash_after_claim_is_not_resent(engine) -> None:  # type: ignore[
     )
     res = await port.send(MSG, key)
     assert res.status == "uncertain" and graph.sent_mail == []
+
+
+# ---- 2026-12-25 review: real inbound mail
+
+
+OUTLOOK = """<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<style type="text/css">p.MsoNormal {margin:0cm; font-family:"Calibri"} @media x {a > b {}}</style>
+</head><body lang="EN-NZ"><!--[if mso]><p>hidden</p><![endif]-->
+<div class="WordSection1"><p class="MsoNormal">Hi&nbsp;there,</p><p class="MsoNormal">We&#8217;re
+moving 24 people &amp; need:</p><ul><li>two meeting rooms</li><li>a kitchenette</li></ul>
+<p>Budget &lt; $80k.<br>Thanks,<br/>Sarah</p></div><script>track()</script></body></html>"""
+
+
+def test_html_mail_reads_like_the_message() -> None:
+    from biz_port_mail_m365.html_text import html_to_text
+
+    text = html_to_text(OUTLOOK)
+    assert text.startswith("Hi there,\n\nWe\u2019re moving 24 people & need:")
+    assert "- two meeting rooms\n" in text and "- a kitchenette" in text
+    assert text.endswith("Budget < $80k.\nThanks,\nSarah")
+    for junk in ("MsoNormal", "Calibri", "hidden", "track()", "&nbsp;", "@media"):
+        assert junk not in text
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        ("<p>One</p><p>Two</p>", "One\n\nTwo"),
+        ("plain words", "plain words"),
+        ("", ""),
+        ("<head><style>x{}</style><body>Unclosed head", "Unclosed head"),
+        ("<div>a<div>b</div></div>c", "a\nb\n\nc"),
+        ("<table><tr><td>Name</td><td>Aroha</td></tr></table>", "Name Aroha"),
+        ("5 < 6 and 7 > 2", "5 < 6 and 7 > 2"),
+    ],
+)
+def test_html_edge_cases(html: str, expected: str) -> None:
+    from biz_port_mail_m365.html_text import html_to_text
+
+    assert html_to_text(html) == expected
+
+
+async def test_one_odd_recipient_never_blocks_the_mailbox() -> None:
+    graph = FakeGraph()
+    base = {
+        "subject": None,
+        "body": {"contentType": "HTML", "content": "<p>A</p><p>B</p>"},
+        "receivedDateTime": "2030-01-01T10:00:00Z",
+    }
+    graph.inbox = [
+        {
+            **base,
+            "id": "undisclosed",
+            "from": {"emailAddress": {"name": "No address"}},
+            "toRecipients": [{"emailAddress": {"name": "undisclosed-recipients:;"}}, {}],
+        },
+        {**base, "id": "bare", "from": None, "toRecipients": None, "body": None},
+        {
+            **base,
+            "id": "fine",
+            "from": {"emailAddress": {"address": "c@example.com"}},
+            "toRecipients": [{"emailAddress": {"address": "box@example.com"}}],
+        },
+    ]
+    out = await make(graph).fetch_new(datetime(2029, 12, 31, tzinfo=UTC))
+    assert [(m.provider_id, m.sender, m.to) for m in out] == [
+        ("undisclosed", "", []),
+        ("bare", "", []),
+        ("fine", "c@example.com", ["box@example.com"]),
+    ]
+    assert out[2].body == "A\n\nB" and out[1].body == ""
+    # Graph is asked to do the conversion itself.
+    assert graph.requests[-1].headers["prefer"] == 'outlook.body-content-type="text"'

@@ -13,6 +13,7 @@ from biz_cap_intake.models import Cursor, Enquiry, SentText
 from biz_cap_intake.web import RateLimiter, client_ip, poll_mail
 from biz_kernel import db
 from biz_kernel.contracts.ports import InboundMessage
+from biz_kernel.health import open_alerts
 from biz_kernel.records.models import Party, Person
 from biz_kernel.tools.registry import ToolRegistry
 from biz_port_fakes import FakeCalendar, FakeTelephony
@@ -226,6 +227,14 @@ def test_poll_mail_isolates_bad_message_and_advances_cursor(fresh_db, monkeypatc
         longest = max(len(b) for b in s.scalars(select(Enquiry.body)))
         assert longest <= service.MAX_BODY
         assert s.get(Cursor, "mail").value >= (now - timedelta(minutes=1)).replace(microsecond=0)
+        # The cursor is past the skipped message, so a person is told: it is never just lost.
+        (alert,) = open_alerts(s)
+        assert (alert.kind, alert.subject) == ("intake.mail_skipped", "m2")
+        assert "a@b.com" in alert.message and "boom" not in alert.message
+    monkeypatch.setattr(service, "receive", real)
+    assert poll_mail(rt) == 1  # this provider still offers it: stored now, and the alert clears
+    with db.session_scope() as s:
+        assert open_alerts(s) == []
     eng.dispose()
 
 
@@ -279,3 +288,72 @@ def test_raw_header_text_on_a_message_is_never_trusted() -> None:
         auth={"dmarc": "pass", "from_domain": "client.example"},
     )
     assert sender_verified(m) is False
+
+
+# ---- 2026-12-25 review: what a customer sends reaches the owner whole
+
+
+def test_unstorable_characters_never_lose_a_message(session) -> None:  # type: ignore[no-untyped-def]
+    got = service.receive(
+        session,
+        StubBus(),
+        channel="mail",
+        sender="a\x00@example.com",
+        subject="Quote\x00 please",
+        body="Hi\x00 there \ud800 \N{SMILING FACE WITH SMILING EYES}",
+        provider_id="nul",
+    )
+    session.refresh(got.enquiry)
+    assert got.enquiry.subject == "Quote please"
+    assert got.enquiry.body == "Hi there  \N{SMILING FACE WITH SMILING EYES}"
+
+
+def test_a_form_keeps_the_name_and_the_second_contact(session) -> None:  # type: ignore[no-untyped-def]
+    got = service.receive(
+        session,
+        StubBus(),
+        channel="form",
+        sender="Aroha@example.com",
+        body="Please ring me",
+        provider_id="form:1",
+        name="  Aroha   Ngata ",
+        phone="07700 900 123",
+    )
+    row = got.enquiry
+    assert (row.contact_name, row.claimed_email) == ("Aroha Ngata", "aroha@example.com")
+    assert row.claimed_phone == "+447700900123" and row.verified is False
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [("a@example.com", "mail"), ("+64215550199", "phone"), ("anonymous", "phone")],
+)
+def test_reply_by(address, expected) -> None:  # type: ignore[no-untyped-def]
+    assert service.reply_by(address) == expected
+
+
+def test_signed_in_users_read_the_original_message(client, session) -> None:  # type: ignore[no-untyped-def]
+    import uuid
+
+    from biz_cap_intake import owner_routes
+    from biz_kernel.auth import tokens
+    from biz_kernel.auth.users import create_user
+
+    client.app.include_router(owner_routes(None), prefix="/v1")
+    got = service.receive(
+        session,
+        StubBus(),
+        channel="form",
+        sender="aroha@example.com",
+        subject="Shop",
+        body="<b>Hello</b>",
+        provider_id="form:2",
+        name="Aroha",
+    )
+    url = f"/v1/intake/enquiries/{got.enquiry.id}"
+    assert client.get(url).status_code == 401
+    staff = create_user(session, "staff-reader@example.com", "staff", "Staff")
+    client.cookies.set("biz_session", tokens.issue_session(staff.id))
+    body = client.get(url).json()
+    assert (body["name"], body["body"], body["verified"]) == ("Aroha", "<b>Hello</b>", False)
+    assert client.get(f"/v1/intake/enquiries/{uuid.uuid4()}").status_code == 404

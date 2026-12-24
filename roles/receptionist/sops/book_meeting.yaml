@@ -1,6 +1,6 @@
 name: book_meeting
 trigger: opportunity.qualified
-when: "{{packet.payload.source}} in mail,form"
+when: "{{packet.payload.reply_by}} == mail"   # meeting times are offered by email
 goal_key: enquiry_response_minutes
 task: { kind: book_meeting, title: "Offer a meeting: {{packet.summary}}" }
 steps:

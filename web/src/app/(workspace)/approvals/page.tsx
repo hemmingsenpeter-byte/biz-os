@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Clock3, Inbox, RefreshCw, Users } from "lucide-react";
+import { ChevronRight, RefreshCw } from "lucide-react";
 import { useData } from "@/lib/use-data";
 import { dateTime, readable, type Approval } from "@/lib/api";
+import { ago, preview, recipient, requestTitle } from "@/lib/present";
 import {
   Badge,
   Empty,
@@ -12,18 +13,45 @@ import {
   PageHeading,
 } from "@/components/ui";
 
+function RequestRow({ item }: { item: Approval }) {
+  const to = recipient(item.inputs);
+  const text = preview(item);
+  return (
+    <li>
+      <Link className="work-row" href={`/approvals/${item.id}`}>
+        <span className="work-main">
+          <span className="work-title">
+            {requestTitle(item)}
+            {to && <span className="work-to"> to {to}</span>}
+          </span>
+          {text && <span className="work-preview">{text}</span>}
+          <span className="work-meta">
+            {item.task_title && <span>{item.task_title}</span>}
+            <span>{readable(item.actor)}</span>
+            <time dateTime={item.created_at} title={dateTime(item.created_at)}>
+              {ago(item.created_at)}
+            </time>
+            {item.version > 1 && <span>Edited, version {item.version}</span>}
+          </span>
+        </span>
+        {item.status !== "pending" && <Badge status={item.status} />}
+        <ChevronRight size={19} className="work-go" aria-hidden="true" />
+      </Link>
+    </li>
+  );
+}
+
 export default function ApprovalsPage() {
-  const { data, loading, error, reload } = useData<Approval[]>("/approvals");
-  const count = data?.length ?? 0;
-  const roles = new Set(data?.map((item) => item.actor)).size;
-  const oldest = data?.length
-    ? data.reduce((a, b) => (a.created_at < b.created_at ? a : b)).created_at
-    : null;
+  const { data, loading, error, reload } = useData<Approval[]>("/approvals", {
+    every: 20000,
+  });
+  const waiting = data?.filter((item) => item.status === "pending") ?? [];
+  const approved = data?.filter((item) => item.status !== "pending") ?? [];
+  const oldest = waiting[0]?.created_at ?? null;
   return (
     <>
       <PageHeading
-        eyebrow="DECISIONS, WITH CONTEXT"
-        title="Approval queue"
+        title="Approvals"
         action={
           <button
             className="button button-secondary"
@@ -31,135 +59,50 @@ export default function ApprovalsPage() {
             disabled={loading}
           >
             <RefreshCw size={15} className={loading ? "spin" : ""} />
-            Refresh
+            <span className="refresh-text">Refresh</span>
           </button>
         }
       >
-        A clear view of what needs you. Review each request before it moves
-        forward.
+        {!data
+          ? "Work your roles have prepared for you to check."
+          : waiting.length
+            ? `${waiting.length} ${waiting.length === 1 ? "request is" : "requests are"} waiting for you. The oldest came in ${ago(oldest)}.`
+            : "Nothing is waiting for you."}
       </PageHeading>
-      <div className="stat-grid">
-        <div className="stat-card">
-          <span className="stat-icon teal">
-            <Inbox size={19} />
-          </span>
-          <div>
-            <p>Waiting for review</p>
-            <strong>
-              {data ? count : "—"}
-              <small>{count === 1 ? "request" : "requests"}</small>
-            </strong>
-          </div>
-        </div>
-        <div className="stat-card">
-          <span className="stat-icon blue">
-            <Users size={19} />
-          </span>
-          <div>
-            <p>Requesting roles</p>
-            <strong>
-              {data ? roles : "—"}
-              <small>in this queue</small>
-            </strong>
-          </div>
-        </div>
-        <div className="stat-card stat-date">
-          <span className="stat-icon amber">
-            <Clock3 size={19} />
-          </span>
-          <div>
-            <p>Oldest request</p>
-            <strong>
-              {oldest ? dateTime(oldest) : data ? "All clear" : "—"}
-            </strong>
-          </div>
-        </div>
-      </div>
       {error && <ErrorNotice retry={() => void reload()}>{error}</ErrorNotice>}
-      <section className="panel">
-        <div className="panel-heading">
-          <div>
-            <h2>
-              Needs your attention{" "}
-              <span className="count-pill">{data ? count : "—"}</span>
-            </h2>
-            <p>Open a request to see exactly what you&apos;re approving.</p>
-          </div>
-          <span className="subtle-label">PENDING REQUESTS</span>
-        </div>
+      <section className="panel" aria-label="Waiting for your decision">
         {loading && !data ? (
           <Loading label="Loading approval requests…" />
-        ) : data?.length ? (
-          <div
-            className="table-wrap"
-            role="region"
-            aria-label="Approval requests"
-            tabIndex={0}
-          >
-            <table>
-              <thead>
-                <tr>
-                  <th>Request</th>
-                  <th>Requested by</th>
-                  <th>Submitted</th>
-                  <th>Status</th>
-                  <th>
-                    <span className="sr-only">Open request</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <Link
-                        className="row-title"
-                        href={`/approvals/${item.id}`}
-                      >
-                        {readable(item.tool)}
-                      </Link>
-                      <span className="row-subtitle">
-                        {item.tool} <span>·</span> Version {item.version}
-                      </span>
-                    </td>
-                    <td>
-                      <div className="role-cell">
-                        <span className="role-avatar">
-                          {item.actor.slice(0, 1).toUpperCase()}
-                        </span>
-                        <span>{readable(item.actor)}</span>
-                      </div>
-                    </td>
-                    <td className="date-cell">{dateTime(item.created_at)}</td>
-                    <td>
-                      <Badge status={item.status} />
-                    </td>
-                    <td>
-                      <Link
-                        href={`/approvals/${item.id}`}
-                        className="table-action"
-                        aria-label={`Review ${readable(item.tool)}`}
-                      >
-                        <ArrowRight size={18} />
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        ) : waiting.length ? (
+          <ul className="work-list">
+            {waiting.map((item) => (
+              <RequestRow key={item.id} item={item} />
+            ))}
+          </ul>
         ) : (
           !error && (
             <Empty title="You're all caught up">
-              New requests will appear here when a role needs your decision.
+              New requests appear here on their own when a role needs your
+              decision.
             </Empty>
           )
         )}
       </section>
-      <div className="quiet-note">
-        <span className="live-dot" />
-        <span>Approvals apply to the exact inputs and version you review.</span>
-      </div>
+      {approved.length > 0 && (
+        <section className="panel panel-after" aria-label="Approved, finishing">
+          <div className="panel-heading">
+            <div>
+              <h2>Approved, finishing</h2>
+              <p>You have decided these. The role is carrying them out.</p>
+            </div>
+          </div>
+          <ul className="work-list">
+            {approved.map((item) => (
+              <RequestRow key={item.id} item={item} />
+            ))}
+          </ul>
+        </section>
+      )}
     </>
   );
 }

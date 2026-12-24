@@ -8,6 +8,14 @@ export class ApiError extends Error {
   }
 }
 
+// A caller's own signal stops the request early; the timeout applies either way.
+function withTimeout(signal: AbortSignal | null | undefined) {
+  const timeout = AbortSignal.timeout(20000);
+  return signal && "any" in AbortSignal
+    ? AbortSignal.any([signal, timeout])
+    : (signal ?? timeout);
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
@@ -19,7 +27,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
         ...(init.body ? { "Content-Type": "application/json" } : {}),
         ...init.headers,
       },
-      signal: init.signal ?? AbortSignal.timeout(20000),
+      signal: withTimeout(init.signal),
     });
   } catch (error) {
     if (init.signal?.aborted) throw error;
@@ -69,6 +77,8 @@ export type Approval = {
   task_id: string | null;
   job_id: string | null;
   links: Record<string, string>;
+  title: string;
+  task_title: string | null;
 };
 export type Task = {
   id: string;
@@ -79,6 +89,50 @@ export type Task = {
   due_at: string | null;
   assignee: string | null;
   status: string;
+  state: TaskState;
+  run_status: string | null;
+  created_at: string | null;
+  reason: string | null;
+};
+export type TaskState =
+  "done" | "closed" | "waiting" | "working" | "needs_owner";
+export type Overview = {
+  business: string | null;
+  paused: boolean;
+  worker: "ok" | "late" | "unknown";
+  last_heartbeat: string | null;
+  approvals_waiting: number;
+  tasks_needing_owner: number;
+  open_alerts: number;
+};
+export type Alert = {
+  id: string;
+  kind: string;
+  subject: string;
+  message: string;
+  at: string;
+  cleared_at: string | null;
+  cleared_by: string | null;
+  task_id: string | null;
+  task_title: string | null;
+};
+export type Source = {
+  packet_id: string;
+  type: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  at: string;
+};
+export type Enquiry = {
+  id: string;
+  channel: string;
+  contact: string;
+  name: string;
+  phone: string;
+  subject: string;
+  body: string;
+  verified: boolean;
+  received_at: string;
 };
 export type Verdict = { decision: string; reason: string };
 export type Shadow = {
@@ -191,10 +245,13 @@ export const SEVERITIES: { value: Severity; label: string; hint: string }[] = [
 ];
 // The API records decisions by the owner under the name "owner".
 export const person = (name: string | null) =>
-  !name ? "someone" : name === "owner" ? "the owner" : name;
+  !name ? "someone" : /(^|_)owner$/.test(name) ? "the owner" : name;
 
-export const readable = (text: string) =>
-  text.replaceAll(/[._:-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+// "handle_reply" to "Handle reply": the fallback for a name we have no words for.
+export function readable(text: string): string {
+  const words = text.replaceAll(/[._:-]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 export function dateTime(value: string | null): string {
   if (!value) return "Not set";
   const date = new Date(value);

@@ -10,9 +10,10 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
 
 from biz_kernel.api.routes_approvals import identity
 from biz_kernel.approvals.models import StagedOperation
@@ -60,6 +61,7 @@ class AlertOut(BaseModel):
 class OverviewOut(BaseModel):
     """What the console shows on every page: is it working, and what is waiting for a person."""
 
+    business: str | None
     paused: bool
     # ok: the worker has run on time. late: it has not. unknown: it has never run.
     worker: Literal["ok", "late", "unknown"]
@@ -97,6 +99,7 @@ class TaskOut(BaseModel):
     state: str | None = None
     run_status: str | None = None
     created_at: datetime | None = None
+    reason: str | None = None  # why a role handed it to the owner
 
 
 class VerdictOut(BaseModel):
@@ -153,15 +156,23 @@ def _shadow(entry: AuditEntry) -> ShadowOut:
     )
 
 
-def _task_out(task: Task, run: SopRun | None) -> TaskOut:
-    out = TaskOut.model_validate(task)
-    out.state = tasks_service.state_of(task, run)
-    out.run_status = run.status if run is not None else None
-    out.created_at = uuid7_time(task.id)
-    return out
+def _tasks_out(session: Session, tasks: list[Task]) -> list[TaskOut]:
+    ids = [task.id for task in tasks]
+    runs = tasks_service.latest_runs(session, ids)
+    reasons = tasks_service.handover_reasons(session, ids)
+    listed = []
+    for task in tasks:
+        run = runs.get(task.id)
+        out = TaskOut.model_validate(task)
+        out.state = tasks_service.state_of(task, run)
+        out.run_status = run.status if run is not None else None
+        out.created_at = uuid7_time(task.id)
+        out.reason = reasons.get(task.id)
+        listed.append(out)
+    return listed
 
 
-def _alerts_out(session: DbSession, alerts: list[Alert]) -> list[AlertOut]:
+def _alerts_out(session: Session, alerts: list[Alert]) -> list[AlertOut]:
     """Alerts with the task each failed run belongs to, so the owner can go straight to it."""
     failed = [a.subject for a in alerts if a.kind == tasks_service.RUN_FAILED]
     linked = (
@@ -184,7 +195,7 @@ def _alerts_out(session: DbSession, alerts: list[Alert]) -> list[AlertOut]:
     return out
 
 
-def _worker(session: DbSession, now: datetime) -> tuple[Literal["ok", "late", "unknown"], Any]:
+def _worker(session: Session, now: datetime) -> tuple[Literal["ok", "late", "unknown"], Any]:
     """The worker's sign of life: no role has woken for two of the shortest cadences."""
     last = health.newest_run(session, HEARTBEAT)
     if last is None:
@@ -200,10 +211,12 @@ def router() -> APIRouter:
     r = APIRouter()
 
     @r.get("/overview", response_model=OverviewOut, tags=["health"])
-    def overview(_: CurrentUser, session: DbSession) -> OverviewOut:
+    def overview(_: CurrentUser, session: DbSession, request: Request) -> OverviewOut:
         worker, last = _worker(session, utcnow())
         paused = control.is_paused(session)
+        manifest = getattr(request.app.state, "manifest", None)
         return OverviewOut(
+            business=getattr(manifest, "name", None),
             paused=paused,
             worker="ok" if paused and worker == "late" else worker,  # paused roles never wake
             last_heartbeat=last,
@@ -256,16 +269,14 @@ def router() -> APIRouter:
         )
         if status:
             q = q.where(Task.status == status)
-        rows = list(session.scalars(q))
-        runs = tasks_service.latest_runs(session, [task.id for task in rows])
-        return [_task_out(task, runs.get(task.id)) for task in rows]
+        return _tasks_out(session, list(session.scalars(q)))
 
     @r.get("/tasks/{task_id}", response_model=TaskOut, tags=["tasks"])
     def task(task_id: uuid.UUID, _: CurrentUser, session: DbSession) -> TaskOut:
         row = session.get(Task, task_id)
         if row is None:
             raise HTTPException(404, "no such task")
-        return _task_out(row, tasks_service.latest_runs(session, [row.id]).get(row.id))
+        return _tasks_out(session, [row])[0]
 
     @r.post("/tasks/{task_id}/close", response_model=TaskOut, tags=["tasks"])
     def close(task_id: uuid.UUID, body: CloseIn, owner: OwnerUser, session: DbSession) -> TaskOut:
@@ -276,7 +287,7 @@ def router() -> APIRouter:
             raise HTTPException(404, "no such task") from exc
         except tasks_service.CannotClose as exc:
             raise HTTPException(409, str(exc)) from exc
-        return _task_out(row, tasks_service.latest_runs(session, [row.id]).get(row.id))
+        return _tasks_out(session, [row])[0]
 
     @r.get("/tasks/{task_id}/source", response_model=SourceOut | None, tags=["tasks"])
     def source(task_id: uuid.UUID, _: CurrentUser, session: DbSession) -> SourceOut | None:

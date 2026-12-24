@@ -1,10 +1,11 @@
 "use client";
 
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  ArrowRight,
   Check,
   FileText,
   Pencil,
@@ -18,12 +19,23 @@ import {
   dateTime,
   errorMessage,
   isPausedError,
+  person,
   readable,
   SEVERITIES,
   type Approval,
   type Severity,
 } from "@/lib/api";
-import { useData } from "@/lib/use-data";
+import {
+  fieldLabel,
+  fields,
+  fieldValue,
+  isTechnical,
+  recipient,
+  requestTitle,
+  whyAsked,
+} from "@/lib/present";
+import { signInPath, useData } from "@/lib/use-data";
+import { SourcePanel } from "@/components/source";
 import {
   Badge,
   DetailLink,
@@ -31,7 +43,7 @@ import {
   Loading,
   PageHeading,
 } from "@/components/ui";
-import { useControl, useUser } from "@/components/workspace";
+import { useControl, useOverview, useUser } from "@/components/workspace";
 
 type Edit = {
   version: number;
@@ -44,9 +56,41 @@ function InputFields({ entries }: { entries: [string, unknown][] }) {
   return (
     <dl className="input-list">
       {entries.map(([key, value]) => (
-        <div key={key} className="input-field">
+        <div key={key} className={`input-field field-${key}`}>
+          <dt>{fieldLabel(key)}</dt>
+          <dd className="message-text">{fieldValue(key, value)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+// Every stored value under its own name, exactly as the tool receives it.
+function RawFields({ request }: { request: Approval }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="technical-details"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>Technical details</summary>
+      {open && <RawList request={request} />}
+    </details>
+  );
+}
+
+function RawList({ request }: { request: Approval }) {
+  return (
+    <dl className="raw-list">
+      <div>
+        <dt>Tool</dt>
+        <dd>
+          <code>{request.tool}</code>
+        </dd>
+      </div>
+      {Object.entries(request.inputs).map(([key, value]) => (
+        <div key={key}>
           <dt>
-            {readable(key)}
             <code>{key}</code>
           </dt>
           <dd>
@@ -88,9 +132,7 @@ function EditForm({
   onCancel: () => void;
 }) {
   const [baseline, setBaseline] = useState(request);
-  const initialEntries = Object.entries(baseline.inputs).filter(
-    ([key]) => key !== "idempotency_key",
-  );
+  const initialEntries = fields(baseline.inputs);
   const [draft, setDraft] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       initialEntries.filter(
@@ -98,12 +140,13 @@ function EditForm({
       ),
     ),
   );
-  const entries = Object.entries({ ...baseline.inputs, ...draft })
-    .filter(([key]) => key !== "idempotency_key")
-    .map(([key, value]): [string, unknown] => [
+  // Ids are sent back untouched: retyping one would point the action at something else.
+  const entries = fields({ ...baseline.inputs, ...draft }).map(
+    ([key, value]): [string, unknown] => [
       key,
       typeof baseline.inputs[key] === "string" ? baseline.inputs[key] : value,
-    ]);
+    ],
+  );
   const [reason, setReason] = useState("");
   const [severity, setSeverity] = useState<Severity | "">("");
   const [problem, setProblem] = useState("");
@@ -120,7 +163,7 @@ function EditForm({
     const latestText = Object.fromEntries(
       Object.entries(request.inputs).filter(
         (entry): entry is [string, string] =>
-          typeof entry[1] === "string" && entry[0] !== "idempotency_key",
+          typeof entry[1] === "string" && !isTechnical(entry[0]),
       ),
     );
     setDraft({ ...latestText, ...changes });
@@ -159,14 +202,10 @@ function EditForm({
           return (
             <div key={key} className="input-field">
               {original === null ? (
-                <span className="input-label">
-                  {readable(key)}
-                  <code>{key}</code>
-                </span>
+                <span className="input-label">{fieldLabel(key)}</span>
               ) : (
                 <label className="input-label" htmlFor={`edit-${key}`}>
-                  {readable(key)}
-                  <code aria-hidden="true">{key}</code>
+                  {fieldLabel(key)}
                 </label>
               )}
               {!Object.hasOwn(baseline.inputs, key) && (
@@ -178,7 +217,9 @@ function EditForm({
               {original === null ? (
                 <>
                   <div className="input-value">
-                    <pre>{JSON.stringify(value, null, 2)}</pre>
+                    <span className="message-text">
+                      {fieldValue(key, value)}
+                    </span>
                   </div>
                   <p className="field-hint">
                     This value can&apos;t be changed here. It is kept as it is.
@@ -239,11 +280,7 @@ function EditForm({
               Review these current values. Only fields you changed will be
               carried forward; other fields will use this latest version.
             </p>
-            <InputFields
-              entries={Object.entries(request.inputs).filter(
-                ([key]) => key !== "idempotency_key",
-              )}
-            />
+            <InputFields entries={fields(request.inputs)} />
             {request.status === "pending" ? (
               <button
                 type="button"
@@ -262,9 +299,7 @@ function EditForm({
           </section>
         )}
         <h3>Why did you change it?</h3>
-        <p>
-          A short reason records why the proposal needed changing.
-        </p>
+        <p>A short reason records why the proposal needed changing.</p>
         <label className="field-label" htmlFor="edit-reason">
           Reason, in one line
         </label>
@@ -339,8 +374,11 @@ export default function ApprovalPage({
     loading,
     error,
     reload,
+    refresh,
   } = useData<Approval>(`/approvals/${encodeURIComponent(id)}`);
   const user = useUser();
+  const status = useOverview();
+  const pathname = usePathname();
   const control = useControl();
   const paused = Boolean(control.state?.paused);
   const [editing, setEditing] = useState(false);
@@ -368,9 +406,10 @@ export default function ApprovalPage({
       setRejecting(false);
       setNotice(
         action === "approve"
-          ? `Version ${request.version} approved. The workflow can now continue.`
-          : "Request rejected. Your decision has been recorded.",
+          ? "Approved. The role is carrying it out now."
+          : "Rejected. Nothing was sent, and the task stays open for you.",
       );
+      status.refresh();
       await reload();
     } catch (err) {
       if (isPausedError(err)) {
@@ -385,7 +424,7 @@ export default function ApprovalPage({
         setRejecting(false);
         await reload();
       } else if (err instanceof ApiError && err.status === 401)
-        router.replace("/auth/login");
+        router.replace(signInPath(pathname));
       else setDecisionError(errorMessage(err));
     } finally {
       setBusy(false);
@@ -414,12 +453,27 @@ export default function ApprovalPage({
         );
         setEditConflict("reload");
       } else if (err instanceof ApiError && err.status === 401)
-        router.replace("/auth/login");
+        router.replace(signInPath(pathname));
       else setDecisionError(errorMessage(err));
     } finally {
       setBusy(false);
     }
   }
+  // Once approved, follow it through to done. A pending request never changes by itself
+  // under the owner's finger: it only reloads when they ask, or when a decision is refused.
+  const finishing = request?.status === "approved";
+  useEffect(() => {
+    if (!finishing) return;
+    const timer = window.setInterval(() => void refresh(), 3000);
+    return () => window.clearInterval(timer);
+  }, [finishing, refresh]);
+  const decided = Boolean(request) && request?.status !== "pending";
+  const queue = useData<Approval[]>(decided ? "/approvals" : null);
+  const next = queue.data?.find(
+    (item) => item.status === "pending" && item.id !== request?.id,
+  );
+  const to = request ? recipient(request.inputs) : null;
+  const shown = request ? fields(request.inputs) : [];
   const mayDecide = user?.role === "owner" || user?.email === request?.approver;
   async function loadLatestForEdit() {
     setBusy(true);
@@ -431,7 +485,7 @@ export default function ApprovalPage({
     <>
       <Link className="back-link" href="/approvals">
         <ArrowLeft size={16} />
-        Approval queue
+        Approvals
       </Link>
       {loading && !request ? (
         <Loading label="Loading request details…" />
@@ -441,11 +495,11 @@ export default function ApprovalPage({
         request && (
           <>
             <PageHeading
-              eyebrow="REVIEW REQUEST"
-              title={readable(request.tool)}
+              title={requestTitle(request)}
               action={<Badge status={request.status} />}
             >
-              Requested by {readable(request.actor)} on{" "}
+              {to && <span className="heading-to">To {to}. </span>}
+              {readable(request.actor)} prepared this on{" "}
               {dateTime(request.created_at)}.
             </PageHeading>
             {error && (
@@ -455,239 +509,240 @@ export default function ApprovalPage({
             {notice && (
               <div className="notice notice-success" role="status">
                 <Check size={18} />
-                {notice}
+                <div>{notice}</div>
               </div>
             )}
-            <div className="detail-grid">
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>
-                      <FileText size={18} />
-                      {editing ? "Edit proposal" : "Exact inputs"}{" "}
-                      <span className="version-pill">
-                        Version {request.version}
-                      </span>
-                    </h2>
-                    <p>
-                      {editing
-                        ? "Change the text below. Your changes are saved as a new version."
-                        : "These are the values this operation will use."}
-                    </p>
-                  </div>
-                  <button
-                    className="icon-button"
-                    aria-label="Refresh request"
-                    onClick={() => void reload()}
-                    disabled={busy || loading || editing}
-                  >
-                    <RefreshCw size={17} />
-                  </button>
-                </div>
-                {editing ? (
-                  <EditForm
-                    key={request.id}
-                    request={request}
-                    busy={busy}
-                    conflict={editConflict}
-                    onReload={() => void loadLatestForEdit()}
-                    onReviewed={() => {
-                      setEditConflict(null);
-                      setDecisionError("");
-                    }}
-                    onSave={(edit) => void saveEdit(edit)}
-                    onCancel={() => {
-                      setEditing(false);
-                      setEditConflict(null);
-                      setDecisionError("");
-                    }}
-                  />
-                ) : (
-                  <InputFields
-                    entries={Object.entries(request.inputs).filter(
-                      ([key]) => key !== "idempotency_key",
-                    )}
-                  />
-                )}
-                {"idempotency_key" in request.inputs && (
-                  <details className="technical-details">
-                    <summary>Operation reference</summary>
-                    <InputFields
-                      entries={[
-                        ["idempotency_key", request.inputs.idempotency_key],
-                      ]}
-                    />
-                  </details>
-                )}
-                <div className="payload-note">
-                  <ShieldCheck size={16} />
-                  Request text is shown as data. Review all recipients, amounts
-                  and content before deciding.
-                </div>
-              </section>
-              <aside className="detail-sidebar">
+            <div className="review-grid">
+              <div className="review-main">
+                <SourcePanel taskId={request.task_id} />
                 <section className="panel">
                   <div className="panel-heading">
-                    <h2>Request context</h2>
+                    <div>
+                      <h2>
+                        <FileText size={18} aria-hidden="true" />
+                        {editing ? "Edit proposal" : "What you're approving"}
+                        {request.version > 1 && (
+                          <span className="version-pill">
+                            Version {request.version}
+                          </span>
+                        )}
+                      </h2>
+                      {editing && (
+                        <p>
+                          Change the text below. Your changes are saved as a new
+                          version.
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      className="icon-button"
+                      aria-label="Refresh request"
+                      onClick={() => void reload()}
+                      disabled={busy || loading || editing}
+                    >
+                      <RefreshCw size={17} />
+                    </button>
                   </div>
-                  <dl className="meta-list">
-                    <div>
-                      <dt>Requested by</dt>
-                      <dd>{readable(request.actor)}</dd>
-                    </div>
-                    <div>
-                      <dt>Approver</dt>
-                      <dd>{request.approver}</dd>
-                    </div>
-                    <div>
-                      <dt>Tool</dt>
-                      <dd>
-                        <code>{request.tool}</code>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Version</dt>
-                      <dd>{request.version}</dd>
-                    </div>
-                    <div>
-                      <dt>Reason</dt>
-                      <dd className="preserve-text">
-                        {request.reason || "No additional reason supplied."}
-                      </dd>
-                    </div>
-                    {request.approved_by && (
-                      <div>
-                        <dt>Decided by</dt>
-                        <dd>{request.approved_by}</dd>
-                      </div>
-                    )}
-                  </dl>
-                  {request.task_id && (
-                    <div className="panel-bottom">
-                      <DetailLink href={`/tasks/${request.task_id}`}>
-                        View linked task
-                      </DetailLink>
-                    </div>
+                  {editing ? (
+                    <EditForm
+                      key={request.id}
+                      request={request}
+                      busy={busy}
+                      conflict={editConflict}
+                      onReload={() => void loadLatestForEdit()}
+                      onReviewed={() => {
+                        setEditConflict(null);
+                        setDecisionError("");
+                      }}
+                      onSave={(edit) => void saveEdit(edit)}
+                      onCancel={() => {
+                        setEditing(false);
+                        setEditConflict(null);
+                        setDecisionError("");
+                      }}
+                    />
+                  ) : shown.length ? (
+                    <InputFields entries={shown} />
+                  ) : (
+                    <p className="review-question message-text">
+                      {whyAsked(request.reason)}
+                    </p>
                   )}
+                  {!editing && <RawFields request={request} />}
                 </section>
-                <section className="decision-card">
-                  <span className="decision-icon">
-                    <ShieldCheck size={23} />
-                  </span>
-                  <h2>
-                    {request.status === "pending"
-                      ? "Your decision"
-                      : "Decision recorded"}
-                  </h2>
-                  {request.status === "pending" ? (
+              </div>
+              <section className="decision-card" aria-label="Your decision">
+                {request.status === "pending" ? (
+                  editing ? (
+                    <p>Save or cancel your changes to decide.</p>
+                  ) : !mayDecide ? (
+                    <p className="permission-note">
+                      Only the owner or named approver can decide this request.
+                    </p>
+                  ) : rejecting ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void decide("reject");
+                      }}
+                    >
+                      <label className="field-label" htmlFor="reject-reason">
+                        Reason for rejection <span>(optional)</span>
+                      </label>
+                      <textarea
+                        id="reject-reason"
+                        value={reason}
+                        onChange={(e) => setReason(e.target.value)}
+                        rows={3}
+                        placeholder="What was wrong with it?"
+                        disabled={busy}
+                      />
+                      <div className="decision-buttons">
+                        <button
+                          className="button button-danger"
+                          type="submit"
+                          disabled={busy}
+                        >
+                          {busy ? "Recording…" : "Confirm rejection"}
+                        </button>
+                        <button
+                          className="button button-secondary"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setRejecting(false)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
                     <>
-                      <p>
-                        {editing
-                          ? "You are editing this proposal. Save or cancel your changes to decide."
-                          : "Approve this version to let the operation continue, edit it first, or reject it with a reason."}
+                      <p className="decision-intro">
+                        Nothing happens until you approve it.
                       </p>
-                      {editing ? null : mayDecide ? (
-                        rejecting ? (
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              void decide("reject");
-                            }}
-                          >
-                            <label
-                              className="field-label"
-                              htmlFor="reject-reason"
-                            >
-                              Reason for rejection <span>(optional)</span>
-                            </label>
-                            <textarea
-                              id="reject-reason"
-                              value={reason}
-                              onChange={(e) => setReason(e.target.value)}
-                              rows={3}
-                              placeholder="Let the requester know why…"
-                              disabled={busy}
-                            />
-                            <button
-                              className="button button-danger full-width"
-                              type="submit"
-                              disabled={busy}
-                            >
-                              {busy ? "Recording…" : "Confirm rejection"}
-                            </button>
-                            <button
-                              className="button button-quiet full-width"
-                              type="button"
-                              disabled={busy}
-                              onClick={() => setRejecting(false)}
-                            >
-                              Cancel
-                            </button>
-                          </form>
-                        ) : (
-                          <>
-                            <button
-                              className="button button-primary full-width is-blocked"
-                              disabled={
-                                busy || loading || Boolean(error) || paused
-                              }
-                              aria-describedby={
-                                paused ? "approve-paused" : undefined
-                              }
-                              onClick={() => void decide("approve")}
-                            >
-                              <Check size={17} />
-                              {busy
-                                ? "Recording…"
-                                : `Approve version ${request.version}`}
-                            </button>
-                            {paused && (
-                              <p className="paused-note" id="approve-paused">
-                                Everything is paused, so nothing can be
-                                approved. Resume first. You can still edit or
-                                reject this request.
-                              </p>
-                            )}
-                            <button
-                              className="button button-secondary full-width"
-                              disabled={busy || loading || Boolean(error)}
-                              onClick={() => {
-                                setNotice("");
-                                setDecisionError("");
-                                setEditing(true);
-                              }}
-                            >
-                              <Pencil size={15} />
-                              Edit proposal
-                            </button>
-                            <button
-                              className="button button-secondary full-width"
-                              disabled={busy || loading || Boolean(error)}
-                              onClick={() => setRejecting(true)}
-                            >
-                              <X size={16} />
-                              Reject request
-                            </button>
-                          </>
-                        )
-                      ) : (
-                        <p className="permission-note">
-                          Only the owner or named approver can decide this
+                      {paused && (
+                        <p className="paused-note" id="approve-paused">
+                          Everything is paused, so nothing can be approved.
+                          Resume first. You can still edit or reject this
                           request.
                         </p>
                       )}
+                      <div className="decision-buttons">
+                        <button
+                          className="button button-primary is-blocked"
+                          disabled={busy || loading || Boolean(error) || paused}
+                          aria-describedby={
+                            paused ? "approve-paused" : undefined
+                          }
+                          aria-label={`Approve version ${request.version}`}
+                          onClick={() => void decide("approve")}
+                        >
+                          <Check size={18} />
+                          {busy ? "Recording…" : "Approve"}
+                        </button>
+                        {shown.length > 0 && (
+                          <button
+                            className="button button-secondary"
+                            aria-label="Edit proposal"
+                            disabled={busy || loading || Boolean(error)}
+                            onClick={() => {
+                              setNotice("");
+                              setDecisionError("");
+                              setEditing(true);
+                            }}
+                          >
+                            <Pencil size={16} />
+                            Edit
+                          </button>
+                        )}
+                        <button
+                          className="button button-secondary"
+                          aria-label="Reject request"
+                          disabled={busy || loading || Boolean(error)}
+                          onClick={() => setRejecting(true)}
+                        >
+                          <X size={17} />
+                          Reject
+                        </button>
+                      </div>
                     </>
-                  ) : (
-                    <p>
+                  )
+                ) : (
+                  <>
+                    <p className="decision-intro">
                       {request.status === "approved"
-                        ? "Approved and waiting for the workflow to continue. Refresh to see its progress."
+                        ? "Approved. Waiting for the role to carry it out."
                         : request.status === "executed"
-                          ? "This operation has been carried out. Open the linked task to see its activity."
-                          : `This request is ${request.status}. Return to the queue for pending work.`}
+                          ? "Approved and carried out."
+                          : request.status === "shadowed"
+                            ? "Approved, but not carried out: shadow mode is on."
+                            : `This request is ${request.status}.`}
                     </p>
+                    <div className="decision-buttons">
+                      {next ? (
+                        <Link
+                          className="button button-primary"
+                          href={`/approvals/${next.id}`}
+                        >
+                          Next request
+                          <ArrowRight size={17} />
+                        </Link>
+                      ) : (
+                        <Link
+                          className="button button-primary"
+                          href="/approvals"
+                        >
+                          Back to approvals
+                        </Link>
+                      )}
+                    </div>
+                  </>
+                )}
+              </section>
+              <section className="panel review-context">
+                <div className="panel-heading">
+                  <h2>About this request</h2>
+                </div>
+                <dl className="meta-list">
+                  {request.task_title && (
+                    <div>
+                      <dt>Part of</dt>
+                      <dd>
+                        {request.task_id ? (
+                          <DetailLink href={`/tasks/${request.task_id}`}>
+                            {request.task_title}
+                          </DetailLink>
+                        ) : (
+                          request.task_title
+                        )}
+                      </dd>
+                    </div>
                   )}
-                </section>
-              </aside>
+                  {shown.length > 0 && (
+                    <div>
+                      <dt>Why you&apos;re asked</dt>
+                      <dd className="preserve-text">
+                        {whyAsked(request.reason)}
+                      </dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt>Who can decide</dt>
+                    <dd>{readable(person(request.approver))}</dd>
+                  </div>
+                  {request.approved_by && (
+                    <div>
+                      <dt>Decided by</dt>
+                      <dd>{readable(person(request.approved_by))}</dd>
+                    </div>
+                  )}
+                </dl>
+                <p className="payload-note">
+                  <ShieldCheck size={16} />
+                  Your approval covers exactly this version. If anything
+                  changes, you are asked again.
+                </p>
+              </section>
             </div>
           </>
         )

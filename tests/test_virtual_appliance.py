@@ -145,10 +145,13 @@ def test_qemu_network_has_only_explicit_forwards_and_tcg(host, network, restrict
     assert "hostfwd=tcp:127.0.0.1:2222-:22" in network_argument
     assert "hostfwd=tcp:127.0.0.1:8123-:8000" in network_argument
     assert "hostfwd=tcp:127.0.0.1:11435-:11434" in network_argument
-    assert "hostfwd=tcp:0.0.0.0:3000-:3000" in network_argument
+    assert "hostfwd=tcp:127.0.0.1:3000-:3000" in network_argument
     assert network_argument.count("hostfwd=") == 4
     assert command[command.index("-accel") + 1] == "tcg,thread=multi"
     assert "-enable-kvm" not in command
+    exposed = vm.command(host.directory, state, network=network, expose_web=True)
+    forwards = exposed[exposed.index("-netdev") + 1]
+    assert "hostfwd=tcp:0.0.0.0:3000-:3000" in forwards and forwards.count("0.0.0.0") == 1
     assert any("if=virtio,format=raw,readonly=on" in argument for argument in command)
 
 

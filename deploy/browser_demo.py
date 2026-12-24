@@ -33,7 +33,9 @@ from biz_kernel.approvals.models import Correction, StagedOperation
 from biz_kernel.approvals.staged import digest
 from biz_kernel.auth import tokens
 from biz_kernel.auth.users import create_user
+from biz_kernel.db import utcnow
 from biz_kernel.evidence import service as evidence
+from biz_kernel.health import raise_alert
 from biz_kernel.loader import load_composition
 from biz_kernel.policy.types import Action, SideEffect
 from biz_kernel.records.models import Job, Task
@@ -76,6 +78,8 @@ def seed_staff_and_legacy(origin: str) -> tuple[dict[str, str], dict[str, str]]:
         staff = {
             "email": staff_user.email,
             "invite_url": f"{origin}/auth/register?{invite_query}",
+            "magic_url": f"{origin}/auth/magic?"
+            + urlencode({"token": tokens.issue_magic(staff_user.id)}),
         }
         inputs = {
             "to": "legacy@example.invalid",
@@ -414,6 +418,14 @@ def main() -> None:
                     session, SHADOW_EVIDENCE, str(money_suppression.audit_id), task_id=money_task.id
                 )
                 shadow_money_task_id = str(money_task.id)
+                raise_alert(
+                    session,
+                    "poller.failed",
+                    "Collecting voicemail",
+                    "Collecting voicemail has failed 3 times in a row. <b>401</b> Unauthorized",
+                    utcnow(),
+                    recurring=True,
+                )
             runtime_process = subprocess.Popen(
                 [sys.executable, str(Path(__file__).resolve()), "--worker"],
                 cwd=ROOT,

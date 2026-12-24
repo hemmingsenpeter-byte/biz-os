@@ -177,3 +177,21 @@ def test_source_is_what_started_the_task(client, session, as_user) -> None:
     bare, _ = _task(session)
     assert client.get(f"/v1/tasks/{bare.id}/source").json() is None
     assert client.get(f"/v1/tasks/{uuid.uuid4()}/source").status_code == 404
+
+
+def test_a_handed_over_task_says_why(client, session, as_user) -> None:
+    from biz_kernel.evidence import service as evidence
+
+    as_user("staff")
+    task, _ = _task(session, "escalated")
+    for reason in ("first", "They gave no email address"):
+        packet = Packet(
+            type="escalation.raised", schema_version=1, from_part="r", payload={"reason": reason}
+        )
+        session.add(packet)
+        session.flush()
+        evidence.note(session, "packet:escalation.raised", str(packet.id), task_id=task.id)
+    other, _ = _task(session, "failed")
+    listed = {t["id"]: t["reason"] for t in client.get("/v1/tasks").json()}
+    assert listed == {str(task.id): "They gave no email address", str(other.id): None}
+    assert client.get(f"/v1/tasks/{task.id}").json()["reason"] == "They gave no email address"

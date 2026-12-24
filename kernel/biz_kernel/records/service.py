@@ -11,13 +11,15 @@ import uuid
 from collections.abc import Collection
 from typing import Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.orm import Session
 
 from biz_kernel.audit.log import record
 from biz_kernel.db import utcnow
 from biz_kernel.evidence import service as evidence
+from biz_kernel.evidence.models import EvidenceEvent
 from biz_kernel.health.service import clear_subject
+from biz_kernel.packets.bus import Packet
 from biz_kernel.records.models import Task
 from biz_kernel.workflows.models import SopRun
 from biz_kernel.workflows.versions import ACTIVE, unfinished
@@ -45,6 +47,22 @@ def latest_runs(session: Session, task_ids: Collection[uuid.UUID]) -> dict[uuid.
         .order_by(SopRun.started_at, SopRun.id)
     )
     return {run.task_id: run for run in runs if run.task_id is not None}
+
+
+def handover_reasons(session: Session, task_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """Why a role handed each task to the owner: the reason on its newest escalation."""
+    if not task_ids:
+        return {}
+    rows = session.execute(
+        select(EvidenceEvent.task_id, Packet.payload["reason"].astext)
+        .join(Packet, cast(Packet.id, String) == EvidenceEvent.ref)
+        .where(
+            EvidenceEvent.task_id.in_(list(task_ids)),
+            EvidenceEvent.kind == "packet:escalation.raised",
+        )
+        .order_by(EvidenceEvent.at, EvidenceEvent.id)
+    )
+    return {task_id: reason for task_id, reason in rows if reason}
 
 
 def state_of(task: Task, run: SopRun | None) -> TaskState:

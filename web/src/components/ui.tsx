@@ -7,7 +7,8 @@ import {
   LoaderCircle,
 } from "lucide-react";
 import Link from "next/link";
-import { readable } from "@/lib/api";
+import { readable, type TaskState } from "@/lib/api";
+import { STATES } from "@/lib/present";
 
 export function Mark() {
   return (
@@ -28,6 +29,14 @@ export function Badge({ status }: { status: string }) {
         <span className="badge-dot" />
       )}
       {readable(status)}
+    </span>
+  );
+}
+export function StateBadge({ state }: { state: TaskState }) {
+  return (
+    <span className={`badge state-${state}`}>
+      {state === "done" ? <Check size={12} /> : <span className="badge-dot" />}
+      {STATES[state]}
     </span>
   );
 }
@@ -85,7 +94,7 @@ export function PageHeading({
   children,
   action,
 }: {
-  eyebrow: string;
+  eyebrow?: string;
   title: string;
   children?: ReactNode;
   action?: ReactNode;
@@ -93,7 +102,7 @@ export function PageHeading({
   return (
     <div className="page-heading">
       <div>
-        <p className="eyebrow">{eyebrow}</p>
+        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
         <h1>{title}</h1>
         {children && <p className="page-description">{children}</p>}
       </div>

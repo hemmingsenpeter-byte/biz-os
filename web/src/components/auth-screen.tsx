@@ -47,7 +47,7 @@ function friendlyAuthError(error: unknown) {
 function returnPath(value: string | null) {
   if (
     !value ||
-    !/^\/(approvals|tasks)(\/|\?|$)/.test(value) ||
+    !/^\/(approvals|tasks|health|scorecard|training)(\/|\?|$)/.test(value) ||
     value.includes("\\")
   )
     return "/approvals";
@@ -64,6 +64,26 @@ export function AuthScreen({ mode }: { mode: "login" | "register" }) {
   const [registered, setRegistered] = useState(false);
   const [registration, setRegistration] = useState<Registration | null>(null);
   const invite = params.get("invite");
+  const [linkSent, setLinkSent] = useState(false);
+  async function emailLink() {
+    setError("");
+    if (!email.includes("@")) {
+      setError("Enter your email address first.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api("/auth/magic/request", {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      });
+      setLinkSent(true);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
@@ -302,9 +322,27 @@ export function AuthScreen({ mode }: { mode: "login" | "register" }) {
             </p>
           ) : (
             !registered && (
-              <p className="auth-help">
-                New here? Open the invitation from your workspace owner.
-              </p>
+              <div className="auth-help">
+                {linkSent ? (
+                  <p role="status">
+                    If that address belongs to a staff member, a sign-in link is
+                    on its way. It works once, for 15 minutes.
+                  </p>
+                ) : (
+                  <p>
+                    Staff can{" "}
+                    <button
+                      type="button"
+                      className="link-button"
+                      disabled={busy}
+                      onClick={() => void emailLink()}
+                    >
+                      get a sign-in link by email
+                    </button>
+                    . New here? Open the invitation from your workspace owner.
+                  </p>
+                )}
+              </div>
             )
           )}
         </div>

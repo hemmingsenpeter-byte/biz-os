@@ -19,7 +19,6 @@ function OwnerTraining() {
   return (
     <>
       <PageHeading
-        eyebrow="LEARN FROM CORRECTIONS"
         title="Training"
         action={
           <button
@@ -31,7 +30,7 @@ function OwnerTraining() {
             }}
           >
             <RefreshCw size={15} className={loading ? "spin" : ""} />
-            Refresh
+            <span className="refresh-text">Refresh</span>
           </button>
         }
       >
@@ -39,7 +38,7 @@ function OwnerTraining() {
         case.
       </PageHeading>
       <TrainingBoundary />
-      <p>
+      <p className="training-link">
         <Link className="button button-secondary" href="/training/comparisons">
           Frozen cohorts and comparison history
         </Link>

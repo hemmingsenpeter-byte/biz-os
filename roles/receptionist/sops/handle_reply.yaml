@@ -2,7 +2,7 @@ name: handle_reply
 trigger: reply.received
 when: "{{packet.payload.channel}} == mail"
 goal_key: enquiry_response_minutes
-task: { kind: handle_reply, title: "Handle reply: {{packet.summary}}" }
+task: { kind: handle_reply, title: "Reply from {{packet.payload.sender}}" }
 steps:
   - id: thread
     kind: tool

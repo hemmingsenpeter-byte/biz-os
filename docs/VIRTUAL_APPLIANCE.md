@@ -34,7 +34,8 @@ creating a writable overlay. Defaults are 3 virtual CPUs, 6144 MiB RAM and a spa
 12 GiB disk. The SSH key and known-hosts file stay in the private state directory.
 The exported image remains unchanged while the overlay runs.
 
-The guest owner console is forwarded to host port **3000**. Its default passkey
+The guest owner console is forwarded to host port **3000**, on this machine only.
+`start --expose-web` serves it on every host interface instead. Its default passkey
 origin is `http://localhost:3000` on the QEMU host. In a cloud workspace, use the
 configured HTTP preview or an appropriate port forward; that host's localhost
 is not the browser device's localhost. Configure the installation's origin and

@@ -48,7 +48,7 @@ test("owner versions, attests and queues private training without activating ins
     .getByRole("button", { name: "Sign in with passkey", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Approval queue", exact: true }),
+    page.getByRole("heading", { name: "Approvals", exact: true }),
   ).toBeVisible();
   // The owner-console acceptance also proves staff can pause; this owner restores
   // the shared disposable fixture before recording version-specific reviews.

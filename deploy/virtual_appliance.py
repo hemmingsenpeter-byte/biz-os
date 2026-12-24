@@ -187,10 +187,13 @@ def create(directory: Path, args: argparse.Namespace) -> dict[str, Any]:
     return state
 
 
-def command(directory: Path, state: dict[str, Any], *, network: bool) -> list[str]:
+def command(
+    directory: Path, state: dict[str, Any], *, network: bool, expose_web: bool = False
+) -> list[str]:
+    web_host = "0.0.0.0" if expose_web else "127.0.0.1"
     forwards = [
         f"hostfwd=tcp:127.0.0.1:{state['ssh_port']}-:22",
-        f"hostfwd=tcp:0.0.0.0:{state['web_port']}-:3000",
+        f"hostfwd=tcp:{web_host}:{state['web_port']}-:3000",
         f"hostfwd=tcp:127.0.0.1:{state['api_port']}-:8000",
         f"hostfwd=tcp:127.0.0.1:{state['model_port']}-:11434",
     ]
@@ -244,7 +247,7 @@ def command(directory: Path, state: dict[str, Any], *, network: bool) -> list[st
     return cmd
 
 
-def start(directory: Path, *, network: bool) -> dict[str, Any]:
+def start(directory: Path, *, network: bool, expose_web: bool = False) -> dict[str, Any]:
     state = read_state(directory)
     if alive(state):
         raise RuntimeError("VM is already running; shut it down before changing network policy")
@@ -258,14 +261,14 @@ def start(directory: Path, *, network: bool) -> dict[str, Any]:
     (directory / "qmp.sock").unlink(missing_ok=True)
     with (directory / "qemu.log").open("ab") as output:
         process = subprocess.Popen(
-            command(directory, state, network=network),
+            command(directory, state, network=network, expose_web=expose_web),
             env=tool_environment(state),
             stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=output,
             start_new_session=True,
         )
-    state.update(pid=process.pid, network_enabled=network)
+    state.update(pid=process.pid, network_enabled=network, web_exposed=expose_web)
     process_stat = Path(f"/proc/{process.pid}/stat")
     if process_stat.exists():
         state["process_start"] = process_stat.read_text().rsplit(")", 1)[1].split()[19]
@@ -415,6 +418,11 @@ def main() -> None:
         init.add_argument(f"--{name}-port", type=int, default=default)
     boot = sub.add_parser("start")
     boot.add_argument("--network-enabled", action="store_true", help="Build/download phase only")
+    boot.add_argument(
+        "--expose-web",
+        action="store_true",
+        help="Serve the console on every host interface, not only this machine",
+    )
     sub.add_parser("status")
     sub.add_parser("stop")
     shell = sub.add_parser("ssh")
@@ -429,7 +437,7 @@ def main() -> None:
     if args.action == "create":
         result = create(directory, args)
     elif args.action == "start":
-        result = start(directory, network=args.network_enabled)
+        result = start(directory, network=args.network_enabled, expose_web=args.expose_web)
     elif args.action == "stop":
         result = stop(directory)
     elif args.action == "export":

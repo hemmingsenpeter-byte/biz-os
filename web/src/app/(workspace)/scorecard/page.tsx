@@ -153,7 +153,6 @@ export default function ScorecardPage() {
   return (
     <>
       <PageHeading
-        eyebrow="RESULTS, MEASURED"
         title="Scorecard"
         action={
           <button
@@ -162,7 +161,7 @@ export default function ScorecardPage() {
             disabled={loading}
           >
             <RefreshCw size={15} className={loading ? "spin" : ""} />
-            Refresh
+            <span className="refresh-text">Refresh</span>
           </button>
         }
       >

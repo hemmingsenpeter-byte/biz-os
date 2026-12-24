@@ -20,7 +20,7 @@ type Operation = {
 
 type State = {
   owner: { email: string; invite_url: string };
-  staff: { email: string; invite_url: string };
+  staff: { email: string; invite_url: string; magic_url: string };
   legacy_unknown: { id: string; actor: string; decision_type: string };
   shadow_task_id: string;
   shadow_money_task_id: string;
@@ -91,7 +91,7 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
     await page.getByRole("button", { name: "Sign in with passkey" }).click();
     expect((await login).status()).toBe(200);
     await expect(
-      page.getByRole("heading", { name: "Approval queue" }),
+      page.getByRole("heading", { name: "Approvals", exact: true }),
     ).toBeVisible();
     expect((await page.request.get("/v1/auth/me")).status()).toBe(200);
     const session = (await context.cookies()).find(
@@ -115,6 +115,20 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
     ).toBeVisible();
     await expect(page.locator("img")).toHaveCount(0);
     await expect(
+      page.getByRole("heading", { name: "Send a reply", exact: true }),
+    ).toBeVisible();
+    // The request that started it is beside the reply, and ids stay out of the way.
+    await expect(
+      page.getByRole("region", { name: "What started this" }),
+    ).toContainText("Please reply.");
+    const key = page.getByText(operation.inputs.idempotency_key, {
+      exact: true,
+    });
+    await expect(key).toHaveCount(0);
+    await page.getByText("Technical details", { exact: true }).click();
+    await expect(key).toBeVisible();
+    await page.getByText("Technical details", { exact: true }).click();
+    await expect(
       page.getByRole("button", { name: "Approve version 1" }),
     ).toBeVisible();
     expect(sends()).toHaveLength(0);
@@ -134,7 +148,7 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/approvals");
     await expect(
-      page.getByRole("heading", { name: "Approval queue" }),
+      page.getByRole("heading", { name: "Approvals", exact: true }),
     ).toBeVisible();
     await page.screenshot({
       path: "test-results/owner-console-mobile.png",
@@ -177,10 +191,10 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
     ).toBeVisible();
     await expect(page.locator("main b")).toHaveCount(0);
     await expect(
-      page.getByText("No pending approvals linked to this task."),
-    ).toBeVisible();
+      page.getByRole("heading", { name: "Waiting for your decision" }),
+    ).toHaveCount(0);
     await expect(
-      page.getByRole("heading", { name: "Packet Message Sent", exact: true }),
+      page.getByRole("heading", { name: "Message sent", exact: true }),
     ).toHaveCount(0);
     const task = await (
       await page.request.get(`/v1/tasks/${state.shadow_task_id}`)
@@ -233,7 +247,7 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
       page.getByRole("heading", { name: "Prepared, not sent", exact: true }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("heading", { name: "Shadow Suppressed", exact: true }),
+      page.getByRole("heading", { name: "Shadow suppressed", exact: true }),
     ).toHaveCount(1);
     expect(sends()).toHaveLength(0);
   });
@@ -243,7 +257,7 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
     await page.goto(`/tasks/${operation.task_id.toUpperCase()}`);
     await expect(
       page.locator(".detail-sidebar").getByRole("link", {
-        name: "Demo Desk Send Reply",
+        name: "Send a reply",
         exact: true,
       }),
     ).toHaveAttribute("href", `/approvals/${operation.id}`);
@@ -297,10 +311,10 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
     await page.goto(`/tasks/${operation.task_id}`);
     await expect(page.getByText("Done", { exact: true }).first()).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Approval Granted", exact: true }),
+      page.getByRole("heading", { name: "Approved", exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Packet Message Sent", exact: true }),
+      page.getByRole("heading", { name: "Message sent", exact: true }),
     ).toBeVisible();
     const activity = await (
       await page.request.get(`/v1/tasks/${operation.task_id}/activity`)
@@ -351,6 +365,62 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
     ).json();
     expect(task.status).toBe("open");
     expect(sends()).toHaveLength(1);
+    // Deciding leads straight on to the next request that is waiting.
+    await expect(
+      page.getByRole("link", { name: "Next request" }),
+    ).toHaveAttribute("href", /^\/approvals\/[0-9a-f-]+$/);
+  });
+
+  await test.step("the owner closes the task a rejection left open", async () => {
+    const operation = state.operations.reject;
+    await page.goto("/tasks");
+    await page
+      .getByRole("region", { name: "Task list" })
+      .locator(`a[href="/tasks/${operation.task_id}"]`)
+      .click();
+    await expect(page.getByText("Needs you", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("The request was rejected, so the role stopped here."),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Close task" }).click();
+    await expect(
+      page.getByText("Say in one line how this was dealt with."),
+    ).toBeVisible();
+    const how = "Rang them <b>myself</b>.";
+    await page.getByLabel("What happened, in one line").fill(how);
+    const closing = page.waitForResponse(
+      `**/v1/tasks/${operation.task_id}/close`,
+    );
+    await page.getByRole("button", { name: "Close task" }).click();
+    expect((await closing).status()).toBe(200);
+    await expect(page.getByText("Closed", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Task closed", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(how, { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Close task" })).toHaveCount(
+      0,
+    );
+    expect(sends()).toHaveLength(1);
+  });
+
+  await test.step("a failure is visible on every page until the owner clears it", async () => {
+    const light = page.getByRole("link", { name: /^System health:/ });
+    await expect(light).toHaveAccessibleName("System health: 1 problem");
+    await light.click();
+    const open = page.getByRole("region", { name: "Open problems" });
+    await expect(open).toContainText("Collecting voicemail isn’t working");
+    await expect(open.locator("b")).toHaveCount(0);
+    await page.screenshot({
+      path: "test-results/owner-console-health.png",
+      fullPage: true,
+    });
+    await open.getByRole("button", { name: /^Clear:/ }).click();
+    await expect(open).toContainText("Nothing to look at");
+    await expect(
+      page.getByRole("region", { name: "Recently cleared" }),
+    ).toContainText("Cleared by the owner");
+    await expect(light).not.toHaveAccessibleName(/problem/);
   });
 
   await test.step("a stale card gets a real 409 and reloads the new version", async () => {
@@ -419,7 +489,7 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
       await other.goto(`/approvals/${operation.id}`);
       await other.getByRole("button", { name: "Edit proposal" }).click();
       await other
-        .getByRole("textbox", { name: "Body", exact: true })
+        .getByRole("textbox", { name: "Message", exact: true })
         .fill(secondBody);
       await other
         .getByLabel("Reason, in one line")
@@ -485,7 +555,7 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
         .getByRole("button", { name: "Use latest version and keep my changes" })
         .click();
       await expect(
-        page.getByRole("textbox", { name: "Body", exact: true }),
+        page.getByRole("textbox", { name: "Message", exact: true }),
       ).toHaveValue(secondBody);
       await expect(
         page.getByRole("textbox", { name: "To", exact: true }),
@@ -531,11 +601,7 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
       fullPage: true,
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    // The navigation slides away when the layout narrows; let it finish.
-    await expect(
-      page.getByRole("button", { name: "Open navigation" }),
-    ).toBeVisible();
-    await expect(page.locator(".sidebar")).not.toBeInViewport();
+    await expect(page.locator(".sidebar")).toBeHidden();
     await page.evaluate(() => window.scrollTo(0, 0));
     await noSidewaysScroll();
     await page.screenshot({
@@ -643,9 +709,9 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
     const operation = state.operations.stale;
     await page.goto(`/approvals/${operation.id}`);
     await page.getByRole("button", { name: "Edit proposal" }).click();
-    await expect(page.getByLabel("Body")).toHaveValue(
-      "Edited by another owner session.",
-    );
+    await expect(
+      page.getByRole("textbox", { name: "Message", exact: true }),
+    ).toHaveValue("Edited by another owner session.");
     await expect(page.locator("#edit-to")).toHaveValue(operation.inputs.to);
     await expect(page.locator("#edit-idempotency_key")).toHaveCount(0);
     await expect(
@@ -658,7 +724,9 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
       if (request.url().endsWith(`/v1/approvals/${operation.id}/edit`))
         editCalls += 1;
     });
-    await page.getByLabel("Body").fill(edited);
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill(edited);
     await page.getByRole("button", { name: "Save as version 3" }).click();
     await expect(
       page.getByText("Say in one line why you changed it."),
@@ -1032,11 +1100,37 @@ test("owner enrols a passkey, reviews exact approvals and sees evidence-bound co
   });
 
   await test.step("signing out revokes browser access", async () => {
+    const kept = (await context.cookies()).find(
+      (cookie) => cookie.name === "biz_session",
+    );
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/auth\/login/);
     expect((await page.request.get("/v1/auth/me")).status()).toBe(401);
+    // A copy of the cookie no longer works either.
+    expect(kept).toBeDefined();
+    await context.addCookies([kept!]);
+    expect((await page.request.get("/v1/auth/me")).status()).toBe(401);
+    await context.clearCookies();
     await page.goto(`/tasks/${state.operations.approve.task_id}`);
+    await expect(page).toHaveURL(
+      `/auth/login?next=${encodeURIComponent(`/tasks/${state.operations.approve.task_id}`)}`,
+    );
+  });
+
+  await test.step("a staff sign-in link works once, and only when it is pressed", async () => {
+    await page.goto(state.staff.magic_url);
+    expect((await page.request.get("/v1/auth/me")).status()).toBe(401);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Approvals", exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/auth\/login/);
+    await page.goto(state.staff.magic_url);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "already used" }),
+    ).toBeVisible();
   });
 
   await test.step("a staff member can pause but only the owner can resume", async () => {
